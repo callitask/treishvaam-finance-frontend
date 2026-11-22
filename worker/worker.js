@@ -67,10 +67,20 @@
  *   L0 in-isolate mtdMemoryCache (5-min) + ipThreatMemoryCache (2000, 5-min) + static-asset AEGIS_THREAT_KV bypass; L1 caches.default-first for public GETs + synthetic batch GET key (cache.treishvaamfinance.com) with Cache-Control s-maxage=120, SWR=86400, stale-if-error=604800; KV write-through throttle KV_WRITE_COOLDOWN_MS=21600000 via __kvUpdatedAt envelope + isKvEligibleApi whitelist (~30 keys); 3500ms AbortController for public GETs with HIT-OFFLINE-VAULT fallback; POST /api/v1/analytics/event, /aegis/telemetry, /faro/collect 2500ms + 202 queued_offline; GET /api/v1/uploads/* cf.cacheEverything + 7-day edge headers; all KV get/put try/catch with graceful caches.default fallback. No security layer weakened.
  * - EDITED (Phase 13.5 - Schedule-Aligned TTLs, Never-Cache Bypass, Purge on Mutation, Crawler Jail):
  *   Added getEdgeCachePolicy() (Movers 3600/86400, Quotes/Widgets 1800/14400, News 900/3600, Posts/Cats 900/86400, GEO/Sitemap 3600/86400) + isNeverCacheRequest() (Auth/ZKP/non-GET/debug/dashboard/login/admin/node/analytics/status/monitoring/aegis/auth/users/profile/preferences/video-key/numeric-posts/manage/all/drafts) stamped private no-store + isAdminMutation() instant L1+L2 purge (bypasses 6h cooldown) + crawler jail (verified crawlers GET/HEAD public SEO only, else 403) + threat-bypass scoping (verifiedBot OR GET/HEAD public SEO). No security layer weakened.
+ * - EDITED (P0 - Phase 0 Security Hardening, Nov 22 2026):
+ *   [P0.1] Locked `/sys/*` endpoints with constant-time HMAC-SHA-256 `X-Aegis-Ops-Token` auth via `isValidOpsToken(request, env)` against `env.AEGIS_OPS_SECRET`; missing/invalid tokens rejected 403 + `Cache-Control: private, no-store`; 200/500 responses stamped `Cache-Control: private, no-store`.
+ *   [P0.1] Removed spoofed-UA Googlebot IP-ban bypass: ban-list check now runs unless `request.cf?.botManagement?.verifiedBot === true` (verified-bot-only bypass).
+ *   [P0.1] `/video-key/`: strict `new URL(referer).hostname` allowlist (`treishvaamfinance.com`, `www.treishvaamfinance.com`, `treishvaamagro.com`, `www.treishvaamagro.com`, `localhost`) in try/catch; `videoId` validated `/^[0-9]{1,18}$/` → 400.
+ *   [P0.1] `/category/`: `articleId` validated `/^[A-Za-z0-9_-]{1,80}$/` before HMAC-signing the SSR fetch (strict lexical hardening).
+ *   [P0.1] `/market/`: `decodeURIComponent(rawTicker)` wrapped in try/catch (400 on malformed), decoded ticker validated `/^[A-Za-z0-9^.=_-]{1,24}$/` before KV key/apiPath construction.
+ *   [P0.1] Added `X-Internal-Secret`, `X-AEGIS-ZKP`, `X-Aegis-Zkp` to `isNeverCacheRequest()`.
  * - DO-NOT-DELETE RULE:
  *   This IMMUTABLE CHANGE HISTORY section must never be deleted,
  *   truncated, rewritten, or regenerated.
  *   Future AI must append only.
+ * - EDITED (Phase 0.5 - Pre-Deploy Surgical Patch, Nov 22 2026):
+ *   • `/video-key/` ID extraction changed from `url.pathname.split(...)` to `url.pathname.slice("/video-key/".length)` — crafted duplicate-prefix paths like `/video-key/71/video-key/evil` now fail the `^[0-9]{1,18}$` check instead of silently passing; no behavior change for normal keys.
+ *   • `/market/` ticker extraction changed from `url.pathname.split(...)` to `url.pathname.slice("/market/".length).replace(/\/$/, "")` — duplicate-prefix/traversal now rejected by the `^[A-Za-z0-9^.=_-]{1,24}$` check; optional trailing slash preserved.
  */
 
 // =================================================================================
@@ -157,7 +167,8 @@ function isPublicSeoRoute(pathname) {
 }
 function isNeverCacheRequest(req, pathname) {
     try {
-        if (req.headers.has('Authorization') || req.headers.has('X-Aegis-Zkp-Proof') || req.headers.has('X-AEGIS-ZKP-Proof')) return true;
+        if (req.headers.has('Authorization') || req.headers.has('X-Aegis-Zkp-Proof') || req.headers.has('X-AEGIS-ZKP-Proof')
+            || req.headers.has('X-Internal-Secret') || req.headers.has('X-AEGIS-ZKP') || req.headers.has('X-Aegis-Zkp')) return true;
         if (req.method !== 'GET' && req.method !== 'HEAD' && !(req.method === 'POST' && pathname === '/api/v1/market/quotes/batch')) return true;
         if (pathname.startsWith('/dashboard') || pathname.startsWith('/login')) return true;
         if (pathname.startsWith('/api/v1/admin/') || pathname.startsWith('/api/v1/node/') || pathname.startsWith('/api/v1/analytics/') || pathname.startsWith('/api/v1/status') || pathname.startsWith('/api/v1/api-status') || pathname.startsWith('/api/v1/monitoring') || pathname.startsWith('/api/v1/aegis/') || pathname.startsWith('/api/v1/auth/') || pathname.startsWith('/api/v1/users/') || pathname.startsWith('/api/v1/profile/') || pathname.startsWith('/api/v1/preferences/') || pathname.startsWith('/api/v1/video/key/')) return true;
@@ -393,6 +404,25 @@ async function generateEdgeSignature(path, timestamp, ip, secret) {
     }
 }
 
+// =================================================================================
+// P0.1 — /sys/* Ops Token Auth (Constant-Time HMAC-SHA-256, Fail-Closed)
+// =================================================================================
+async function isValidOpsToken(request, env) {
+    try {
+        const provided = (request.headers.get("X-Aegis-Ops-Token") || "").trim();
+        const secret = (env.AEGIS_OPS_SECRET || "").trim();
+        if (!provided || !secret) return false;
+        const encoder = new TextEncoder();
+        const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+        const providedDigest = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(provided)));
+        const secretDigest = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(secret)));
+        if (providedDigest.length !== secretDigest.length) return false;
+        let diff = 0;
+        for (let i = 0; i < providedDigest.length; i++) diff |= providedDigest[i] ^ secretDigest[i];
+        return diff === 0;
+    } catch (e) { return false; }
+}
+
 export default {
     // =================================================================================
     // 1. SCHEDULED TASKS (CRON JOB) - THE NEW ENGINE
@@ -592,6 +622,9 @@ export default {
         const url = new URL(request.url);
 
         if (url.pathname === '/sys/force-update') {
+            if (!(await isValidOpsToken(request, env))) {
+                return new Response(JSON.stringify({ error: "Forbidden" }), { status: 403, headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" } });
+            }
             try {
                 const listed = await env.TREISHFIN_SEO_CACHE.list();
                 for (const key of listed.keys) {
@@ -607,10 +640,13 @@ export default {
                 }
             } catch (e) {}
             await this.scheduled(null, env, ctx);
-            return new Response("Manual Update Triggered! Sitemaps are regenerating.", { status: 200 });
+            return new Response("Manual Update Triggered! Sitemaps are regenerating.", { status: 200, headers: { "Cache-Control": "private, no-store" } });
         }
 
         if (url.pathname === '/sys/purge-cache') {
+            if (!(await isValidOpsToken(request, env))) {
+                return new Response(JSON.stringify({ error: "Forbidden" }), { status: 403, headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" } });
+            }
             try {
                 const cache = caches.default;
                 const endpoints = [
@@ -632,9 +668,9 @@ export default {
                 for (const key of listed.keys) {
                     await env.TREISHFIN_SEO_CACHE.delete(key.name);
                 }
-                return new Response("Enterprise KV Cache and Edge Cache Purged Successfully! All stale records annihilated.", { status: 200 });
+                return new Response("Enterprise KV Cache and Edge Cache Purged Successfully! All stale records annihilated.", { status: 200, headers: { "Cache-Control": "private, no-store" } });
             } catch (e) {
-                return new Response("Purge failed: " + e.message, { status: 500 });
+                return new Response("Purge failed: " + e.message, { status: 500, headers: { "Cache-Control": "private, no-store" } });
             }
         }
 
@@ -686,8 +722,8 @@ export default {
                     } catch (e) {}
                 }
 
-                const isExploreAllowed = (request.cf?.botManagement?.verifiedBot === true) || (((request.method === 'GET' || request.method === 'HEAD') && isPublicSeoRoute(url.pathname)));
-                if (!isVerifiedCrawler || !isExploreAllowed) {
+                const isCloudflareVerifiedBot = request.cf?.botManagement?.verifiedBot === true;
+                if (!isCloudflareVerifiedBot) {
                     let attackerBlock = null;
                     const cachedIp = ipThreatMemoryCache.get(clientIp);
                     if (cachedIp && now < cachedIp.expiresAt) {
@@ -769,13 +805,15 @@ export default {
         // HLS AES-128 DRM KEY DELIVERY PROXY (ZERO-TRUST)
         // =================================================================================
         if (url.pathname.startsWith("/video-key/")) {
-            const referer = request.headers.get("Referer");
-            if (!referer || (!referer.includes("treishvaamfinance.com") && !referer.includes("treishvaamagro.com") && !referer.includes("localhost"))) {
-                return new Response("Forbidden: Invalid Referer", { status: 403 });
+            let refererHost = "";
+            try { refererHost = new URL(request.headers.get("Referer") || "").hostname; } catch (e) { refererHost = ""; }
+            const allowedRefererHosts = ["treishvaamfinance.com", "www.treishvaamfinance.com", "treishvaamagro.com", "www.treishvaamagro.com", "localhost"];
+            if (!allowedRefererHosts.includes(refererHost)) {
+                return new Response("Forbidden: Invalid Referer", { status: 403, headers: { "Cache-Control": "private, no-store" } });
             }
 
-            const videoId = url.pathname.split("/video-key/")[1];
-            if (!videoId) return new Response("Not Found", { status: 404 });
+            const videoId = url.pathname.slice("/video-key/".length);
+            if (!videoId || !/^[0-9]{1,18}$/.test(videoId)) return new Response("Bad Request", { status: 400, headers: { "Cache-Control": "private, no-store" } });
 
             try {
                 // Fetch key from backend securely
@@ -1380,7 +1418,7 @@ export default {
             if (url.pathname.includes("/category/")) {
                 const parts = url.pathname.split("/");
                 const articleId = parts[parts.length - 1];
-                if (!articleId) return addSecurityHeaders(response);
+                if (!articleId || !/^[A-Za-z0-9_-]{1,80}$/.test(articleId)) return addSecurityHeaders(response);
 
                 let post = null;
                 const kvKey = `api:finance:post:${articleId}`;
@@ -1430,11 +1468,15 @@ export default {
             }
 
             if (url.pathname.startsWith("/market/")) {
-                const rawTicker = url.pathname.split("/market/")[1];
+                const rawTicker = url.pathname.slice("/market/".length).replace(/\/$/, "");
                 if (!rawTicker) return addSecurityHeaders(response);
 
                 let marketData = null;
-                const tickerDecoded = encodeURIComponent(decodeURIComponent(rawTicker));
+                let tickerDecoded;
+                let rawTickerDecoded;
+                try { rawTickerDecoded = decodeURIComponent(rawTicker); } catch (e) { return new Response("Bad Request", { status: 400, headers: { "Cache-Control": "private, no-store" } }); }
+                if (!/^[A-Za-z0-9^.=_-]{1,24}$/.test(rawTickerDecoded)) return new Response("Bad Request", { status: 400, headers: { "Cache-Control": "private, no-store" } });
+                tickerDecoded = encodeURIComponent(rawTickerDecoded);
                 const kvKey = `api:finance:market:${tickerDecoded}`;
 
                 // Phase 7 HA Execution: Attempt to fetch from Edge KV cache first
