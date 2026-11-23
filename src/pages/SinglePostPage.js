@@ -35,6 +35,14 @@
  * • Replaced broken in-content `<video src="[object Object]">` tags with canonical video or stripped empty placeholders.
  * • Allowed video/source attributes in DOMPurify sanitization.
  *
+ * - EDITED (Batch 2C - P2.2, VULN-12):
+ * • SSR: `sanitizeSsrHtml()` now strips `<script>`/`<iframe>`/`<object>`/`<embed>` + inline event handlers +
+ *   `javascript:`/`vbscript:`/`data:text/html` href/src before returning content server-side.
+ * • Client: registered one-time `uponSanitizeElement` DOMPurify hook (module-level `dompurifyIframeHookAdded`
+ *   flag) that blocks every non-YouTube-embed `<iframe>` (`src` must match `^https://(www.)?(youtube\.com/embed/|youtube-nocookie\.com/embed/)[A-Za-z0-9_-]+([?&#].*)?$`).
+ * • Behavior preserved: editorial tags (video, source, headings, tables, annotations, TOC, HLS player),
+ *   `ADD_ATTR` set, and `allow`/`allowfullscreen` on YouTube iframes remain functional.
+ *
  * - DO-NOT-DELETE RULE (ABSOLUTE):
  * This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions.
  * It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
@@ -55,6 +63,33 @@ import { AnnotationProvider } from '../context/AnnotationContext';
 import CanvasOverlay from '../components/annotations/CanvasOverlay';
 import FloatingCalculator from '../components/annotations/FloatingCalculator';
 import AnnotatableProse from '../components/annotations/AnnotatableProse';
+
+// --- XSS hardening: SSR fallback stripper + YouTube-only client iframe policy (Batch 2C, P2.2) ---
+const sanitizeSsrHtml = (html) => {
+    if (!html || typeof html !== 'string') return '';
+    return html
+        .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+        .replace(/<iframe\b[\s\S]*?<\/iframe>/gi, '')
+        .replace(/<iframe\b[^>]*>/gi, '')
+        .replace(/<object\b[\s\S]*?<\/object>/gi, '')
+        .replace(/<embed\b[^>]*>/gi, '')
+        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+        .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript:|vbscript:|data:text\/html)/gi, '$1=$2#blocked:');
+};
+
+const ALLOWED_IFRAME_REGEX = /^https:\/\/(www\.)?(youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/)[A-Za-z0-9_-]+([?&#].*)?$/;
+let dompurifyIframeHookAdded = false;
+const addDompurifyIframeHook = () => {
+    if (dompurifyIframeHookAdded) return;
+    dompurifyIframeHookAdded = true;
+    DOMPurify.addHook('uponSanitizeElement', (node) => {
+        if (!node || node.tagName !== 'IFRAME') return;
+        const src = node.getAttribute('src') || '';
+        if (!ALLOWED_IFRAME_REGEX.test(src)) {
+            node.parentNode?.removeChild(node);
+        }
+    });
+};
 
 const SinglePostPage = () => {
     const params = useParams();
@@ -174,7 +209,10 @@ const SinglePostPage = () => {
         // Normalize bare /uploads/ in video/source/img tags
         processed = processed.replace(/(src=["'])\/uploads\//g, '$1/api/v1/uploads/');
 
-        if (typeof window === 'undefined') return processed;
+        // SSR: strip dangerous elements/attributes — never return raw unsanitized HTML
+        if (typeof window === 'undefined') return sanitizeSsrHtml(processed);
+
+        addDompurifyIframeHook();
         return DOMPurify.sanitize(processed, {
             ADD_TAGS: ['video', 'source', 'iframe'],
             ADD_ATTR: ['src', 'type', 'controls', 'autoplay', 'loop', 'muted', 'playsinline', 'poster', 'data-type', 'data-src', 'data-video-src', 'data-video-id', 'data-video-url', 'data-title', 'class', 'id', 'allow', 'allowfullscreen', 'width', 'height', 'style'],

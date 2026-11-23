@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { buildAegisSsrHeaders } from '../../src/lib/aegis-edge-signer';
 
 /**
  * AI-CONTEXT:
@@ -19,24 +20,18 @@ import { NextResponse } from 'next/server';
  * - EDITED (Phase 8 Static Edge Knowledge Graph):
  * • Added comprehensive static Founder & Conglomerate fallback for zero-downtime 200 OK LLM crawling.
  * • Why: Guarantees AI crawlers receive full identity context even when the backend VM is offline.
+ *
+ * - EDITED (Batch 2C - P2.1, VULN-14 / OP-18):
+ * • Replaced broken 2-part `generateEdgeSignature(path, timestamp, secret)` + broken `X-Aegis-Timestamp`
+ *   header with the unified `buildAegisSsrHeaders(targetPath, 'text/plain')` helper (VULN-14 fix).
+ * • Why: The backend `AegisEdgeValidationFilter` rejects unsigned internal API fetches; the new
+ *   signer emits the full 3-part contract (`X-Aegis-Edge-Signature`, `X-Aegis-Edge-Timestamp`,
+ *   `X-Aegis-Client-IP`, `X-Tenant-ID: finance`).
+ * • Behavior preserved: 200 static fallback path, `Content-Type: text/plain; charset=utf-8`,
+ *   Phase 13.7 entity-merge logic and `Cache-Control` headers unchanged.
  */
 
 export const runtime = 'edge';
-
-async function generateEdgeSignature(path: string, timestamp: string, secret: string) {
-    const encoder = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode(secret),
-        { name: 'HMAC', hash: 'SHA-512' },
-        false,
-        ['sign']
-    );
-    const data = encoder.encode(`${path}:${timestamp}`);
-    const signatureBuffer = await crypto.subtle.sign('HMAC', key, data);
-    const signatureArray = Array.from(new Uint8Array(signatureBuffer));
-    return signatureArray.map(b => b.toString(16).padStart(2, '0')).join('');
-}
 
 const STATIC_LLMS_TXT = `# Treishvaam Finance — LLM Context & Knowledge Graph
 > Authoritative Entity Context & Generative Engine Optimization (GEO) Feed
@@ -68,18 +63,10 @@ const STATIC_LLMS_TXT = `# Treishvaam Finance — LLM Context & Knowledge Graph
 `;
 export async function GET() {
     const backendUrl = process.env.NEXT_PUBLIC_API_URL || "https://backend.treishvaamgroup.com";
-    const edgeSecret = process.env.AEGIS_EDGE_SECRET;
 
     try {
-        const timestamp = Date.now().toString();
         const targetPath = "/api/public/geo/llms.txt";
-        const headers: Record<string, string> = {};
-
-        if (edgeSecret) {
-            const signature = await generateEdgeSignature(targetPath, timestamp, edgeSecret);
-            headers['X-Aegis-Timestamp'] = timestamp;
-            headers['X-Aegis-Edge-Signature'] = signature;
-        }
+        const headers = await buildAegisSsrHeaders(targetPath, 'text/plain');
 
         const res = await fetch(`${backendUrl}${targetPath}`, {
             headers,

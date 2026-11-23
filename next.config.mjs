@@ -23,6 +23,10 @@
  * - EDITED (Phase 5 — Auth Timeout Loop & Iframe Isolation):
  * • Relaxed `Cross-Origin-Opener-Policy` from `same-origin` to `same-origin-allow-popups` globally.
  * • Why: `silent-check-sso.html` bypasses `middleware.ts` and inherited the strict global header, which severed `parent.postMessage` cross-origin capabilities, causing a Keycloak auth timeout and top-level redirect loop.
+ *
+ * - EDITED (Batch 2C - P2.8, VULN-27):
+ * • Removed `{ key: 'Cross-Origin-Resource-Policy', value: 'same-site' }` from `headers()` (aligns static assets with `middleware.ts` & `worker.js`, which both delete/omit CORP).
+ * • Behavior preserved: `pageExtensions`, `images.remotePatterns`, `@serwist/next` wiring, `output` export, `typescript.ignoreBuildErrors` all untouched.
  */
 import withSerwistInit from '@serwist/next';
 
@@ -51,7 +55,6 @@ const nextConfig = {
                 source: '/(.*)',
                 headers: [
                     { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
-                    { key: 'Cross-Origin-Resource-Policy', value: 'same-site' },
                     { key: 'X-Permitted-Cross-Domain-Policies', value: 'none' },
                 ],
             }

@@ -40,6 +40,12 @@
  * • Wrapped `...defaultCache` spread with per-handler matcher guard requiring same-origin (`url.origin === self.location.origin`).
  * • Why: Eliminates cross-origin fetch interception for external news images (bnnbloomberg.ca, livemint.com), resolving CSP `connect-src` / `no-response` errors. External images now load natively via `<img>` under `img-src https:`.
  *
+ * - EDITED (Batch 2C - P2.8, VULN-23):
+ * • Added `/api/v1/posts/admin`, `/api/v1/posts/draft`, `/api/v1/analytics`, `/api/v1/status`, `/api/v1/user-preferences`,
+ *   and `/api/v1/files` to the `NetworkOnly` matcher — admin/analytics/file endpoints are user-session-scoped and must bypass caching.
+ * • Explicitly excluded `/api/v1/posts/admin` & `/api/v1/posts/draft` from the `blog-posts-cache` (`NetworkFirst`) matcher (VULN-23).
+ * • Behavior preserved: video streams, uploads, auth, dashboard, GEO payloads, static assets, defaultCache semantics.
+ *
  * - DO-NOT-DELETE RULE (ABSOLUTE): * This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions. 
  * It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
  */
@@ -70,7 +76,7 @@ const serwist = new Serwist({
             },
             handler: new NetworkOnly(),
         },
-        // Auth, Login, and Admin routes — NetworkOnly (never cache)
+        // Auth, Login, Admin, and admin-gated routes — NetworkOnly (never cache)
         {
             matcher: ({ url, sameOrigin }) => {
                 if (!sameOrigin) return false;
@@ -81,15 +87,24 @@ const serwist = new Serwist({
                     pathname.startsWith('/dashboard') ||
                     pathname.includes('silent-check-sso.html') ||
                     pathname.startsWith('/api/v1/auth') ||
-                    pathname.startsWith('/api/v1/admin')
+                    pathname.startsWith('/api/v1/admin') ||
+                    pathname.startsWith('/api/v1/posts/admin') ||
+                    pathname.startsWith('/api/v1/posts/draft') ||
+                    pathname.startsWith('/api/v1/analytics') ||
+                    pathname.startsWith('/api/v1/status') ||
+                    pathname.startsWith('/api/v1/user-preferences') ||
+                    pathname.startsWith('/api/v1/files')
                 );
             },
             handler: new NetworkOnly(),
         },
-        // Public blog posts — NetworkFirst with 24h cache fallback (same-origin only)
+        // Public blog posts — NetworkFirst with 24h cache fallback (same-origin only).
+        // Admin/draft routes explicitly excluded from caching (VULN-23).
         {
             matcher: ({ request, url, sameOrigin }) =>
-                sameOrigin && !!url.href.match(/^https:\/\/.*\/api\/v1\/posts\//) && request.method === 'GET',
+                sameOrigin && !!url.href.match(/^https:\/\/.*\/api\/v1\/posts\//) && request.method === 'GET'
+                    && !url.pathname.startsWith('/api/v1/posts/admin')
+                    && !url.pathname.startsWith('/api/v1/posts/draft'),
             handler: new NetworkFirst({
                 cacheName: 'blog-posts-cache',
                 networkTimeoutSeconds: 5,

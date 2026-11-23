@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getStaticFounderAndConglomerateGraph } from '../../src/utils/schemaGenerator';
+import { buildAegisSsrHeaders } from '../../src/lib/aegis-edge-signer';
 
 /**
  * AI-CONTEXT:
@@ -20,39 +21,22 @@ import { getStaticFounderAndConglomerateGraph } from '../../src/utils/schemaGene
  * - EDITED (Phase 8 Static Edge Knowledge Graph):
  * • Added static Founder & Conglomerate fallback via `getStaticFounderAndConglomerateGraph()` when backend origin is offline/unreachable.
  * • Why: Guarantees zero-downtime 200 OK JSON-LD for Google Knowledge Graph and AI crawlers.
+ *
+ * - EDITED (Batch 2C - P2.1, VULN-14 / OP-18):
+ * • Replaced broken 2-part `generateEdgeSignature(path, timestamp, secret)` + broken `X-Aegis-Timestamp`
+ *   header with the unified `buildAegisSsrHeaders(targetPath, 'application/json')` helper (VULN-14 fix).
+ * • Behavior preserved: Phase 13.7 entity-merge logic (non-destructive fill + push), static graph fallback
+ *   and `Cache-Control` headers unchanged.
  */
 
 export const runtime = 'edge';
 
-async function generateEdgeSignature(path: string, timestamp: string, secret: string) {
-    const encoder = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode(secret),
-        { name: 'HMAC', hash: 'SHA-512' },
-        false,
-        ['sign']
-    );
-    const data = encoder.encode(`${path}:${timestamp}`);
-    const signatureBuffer = await crypto.subtle.sign('HMAC', key, data);
-    const signatureArray = Array.from(new Uint8Array(signatureBuffer));
-    return signatureArray.map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
 export async function GET() {
     const backendUrl = process.env.NEXT_PUBLIC_API_URL || "https://backend.treishvaamgroup.com";
-    const edgeSecret = process.env.AEGIS_EDGE_SECRET;
 
     try {
-        const timestamp = Date.now().toString();
         const targetPath = "/api/public/geo/ontology.json";
-        const headers: Record<string, string> = {};
-
-        if (edgeSecret) {
-            const signature = await generateEdgeSignature(targetPath, timestamp, edgeSecret);
-            headers['X-Aegis-Timestamp'] = timestamp;
-            headers['X-Aegis-Edge-Signature'] = signature;
-        }
+        const headers = await buildAegisSsrHeaders(targetPath, 'application/json');
 
         const res = await fetch(`${backendUrl}${targetPath}`, {
             headers,

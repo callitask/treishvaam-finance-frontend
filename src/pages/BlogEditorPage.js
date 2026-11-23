@@ -36,6 +36,12 @@
  * • Cleaned post id evaluation so /dashboard/blog/new initializes cleanly in new post mode without fetching getPost(undefined).
  * • Hardened coverImageUrl and thumbnails against [object Object] serialization.
  *
+ * - EDITED (Batch 2C - P2.9, VULN-30):
+ * • Updated upload preview URL construction: `${API_URL}/api/uploads/...` → `${API_URL}/api/v1/uploads/...`
+ *   (the `/v1` prefix was missing on editor upload preview URLs, breaking the new `/api/v1/uploads/**` resource handler).
+ * • Preserved backward-compatible stripping: the `.pathname.replace(/\/api\/(v1\/)?uploads\//, '')` regexes
+ *   accept BOTH the new `/api/v1/uploads/` and legacy `/api/uploads/` prefixes for posts uploaded before the fix.
+ *
  * - DO-NOT-DELETE RULE (ABSOLUTE):
  * This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions.
  * It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
@@ -176,7 +182,7 @@ const BlogEditorPage = () => {
                         setLockedAspectRatio(orientation === 'landscape' ? 16 / 9 : 4 / 5);
                         const loadedThumbnails = post.thumbnails.map(thumb => ({
                             id: thumb.id,
-                            preview: `${API_URL}/api/uploads/${thumb.imageUrl}-small.webp`,
+                            preview: `${API_URL}/api/v1/uploads/${thumb.imageUrl}-small.webp`,
                             altText: thumb.altText || '',
                             source: 'existing',
                             url: thumb.imageUrl,
@@ -190,7 +196,7 @@ const BlogEditorPage = () => {
                         if (rawCover.endsWith('.mp4') || rawCover.endsWith('.m3u8') || rawCover.includes('/raw/') || rawCover.includes('/hls/')) {
                             setCoverVideoPreview(rawCover.startsWith('http') || rawCover.startsWith('/') ? rawCover : `${API_URL}/${rawCover.replace(/^\/+/, '')}`);
                         } else {
-                            setCoverPreview(`${API_URL}/api/uploads/${rawCover}.webp`);
+                            setCoverPreview(`${API_URL}/api/v1/uploads/${rawCover}.webp`);
                         }
                     }
 
@@ -365,7 +371,7 @@ const BlogEditorPage = () => {
             altText: '',
             source: 'existing',
             file: null,
-            url: new URL(url).pathname.replace('/api/uploads/', ''),
+            url: new URL(url).pathname.replace(/\/api\/(v1\/)?uploads\//, ''),
         }));
         setStoryThumbnails([...storyThumbnails, ...newThumbnails]);
         setAddFromPostModalOpen(false);
@@ -456,7 +462,7 @@ const BlogEditorPage = () => {
                 formData.append('thumbnailMetadata', JSON.stringify(metadata));
                 formData.append('newThumbnails', finalThumbFile, 'thumbnail.png');
             } else if (thumbPreview) {
-                const url = new URL(thumbPreview).pathname.replace('/api/uploads/', '').replace('-small.webp', '');
+                const url = new URL(thumbPreview).pathname.replace(/\/api\/(v1\/)?uploads\//, '').replace('-small.webp', '');
                 const metadata = [{ source: 'existing', url: url, altText: thumbnailAltText, displayOrder: 0 }];
                 formData.append('thumbnailMetadata', JSON.stringify(metadata));
             } else {

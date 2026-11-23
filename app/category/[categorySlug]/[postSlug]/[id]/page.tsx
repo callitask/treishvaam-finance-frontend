@@ -63,33 +63,27 @@
  *   • Injected `'Accept': 'application/json'` into the `generateMetadata` fetch headers.
  *   • Why: Spring Boot 3 enforces strict content negotiation. Without this header, the backend rejected the Edge SSR fetch with a `406 HttpMediaTypeNotAcceptableException`. Next.js interpreted the failure as a missing article and silently fell back to rendering "Article Not Found" in the `<title>` tag and SEO metadata.
  *
+ * - EDITED (Batch 2C - P2.1, VULN-14 / OP-18):
+ *   • Replaced the inline `generateEdgeSignature(path, timestamp, ip, secret)` helper with the unified
+ *     `buildAegisSsrHeaders(apiPath, 'application/json')` from `src/lib/aegis-edge-signer.ts` (3-part
+ *     Edge HMAC contract, VULN-14 fix).
+ *   • Removed manual `X-Aegis-Client-IP`, `X-Aegis-Edge-Timestamp`, and `X-Aegis-Edge-Signature` headers
+ *     (the signer emits all three). Removed the `EDGE_SECRET` local (no longer needed).
+ *   • Behavior preserved: null-safety guards, `Accept: application/json`, `X-Tenant-ID: finance`,
+ *     `cache: 'no-store'`, canonical URL, and all OpenGraph/Twitter metadata fields.
+ *
  * - DO-NOT-DELETE RULE:
  * This IMMUTABLE CHANGE HISTORY section must never be deleted,
  * truncated, rewritten, or regenerated. Future AI must append only.
  */
 import SinglePostPage from '../../../../../src/pages/SinglePostPage';
+import { buildAegisSsrHeaders } from '../../../../../src/lib/aegis-edge-signer';
 
 export const runtime = 'edge';
-
-// Cryptographic function to penetrate backend Zero-Trust filter natively at the Edge
-async function generateEdgeSignature(path: string, timestamp: string, ip: string, secret: string) {
-    const encoder = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-        "raw",
-        encoder.encode(secret),
-        { name: "HMAC", hash: "SHA-512" },
-        false,
-        ["sign"]
-    );
-    const data = encoder.encode(`${path}:${timestamp}:${ip}`);
-    const signature = await crypto.subtle.sign("HMAC", key, data);
-    return Array.from(new Uint8Array(signature)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
 
 // Native Next.js Server-Side SEO Generation at the Edge
 export async function generateMetadata({ params }: { params: any }) {
     const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://backend.treishvaamgroup.com';
-    const EDGE_SECRET = process.env.AEGIS_EDGE_SECRET || '';
 
     try {
         // Next.js 15 compat: resolve params as a promise to prevent undefined errors
@@ -102,25 +96,11 @@ export async function generateMetadata({ params }: { params: any }) {
         const canonicalUrl = `https://treishvaamfinance.com/category/${resolvedParams.categorySlug}/${resolvedParams.postSlug}/${resolvedParams.id}`;
 
         const apiPath = `/api/v1/posts/url/${resolvedParams.id}`;
-        const timestamp = Date.now().toString();
-        const clientIp = '127.0.0.1'; // Internal SSR identifier (safe from L4-ADA tarpits)
-
-        let signature = '';
-        if (EDGE_SECRET) {
-            signature = await generateEdgeSignature(apiPath, timestamp, clientIp, EDGE_SECRET);
-        } else {
-            console.warn("[generateMetadata] AEGIS_EDGE_SECRET is missing. Metadata fetch may be blocked by backend.");
-        }
+        const headers = await buildAegisSsrHeaders(apiPath, 'application/json');
 
         const res = await fetch(`${API_URL}${apiPath}`, {
             cache: 'no-store',
-            headers: {
-                'Accept': 'application/json',
-                'X-Tenant-ID': 'finance',
-                'X-Aegis-Client-IP': clientIp,
-                'X-Aegis-Edge-Timestamp': timestamp,
-                'X-Aegis-Edge-Signature': signature
-            },
+            headers,
         });
 
         if (!res.ok) {

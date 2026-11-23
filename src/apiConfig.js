@@ -16,7 +16,12 @@
  * 
  * - EDITED (Phase 12.2 - Admin Cache-Control & Request Interceptor Guard):
  * • Injected Cache-Control and Pragma no-cache headers for /admin, /draft, and non-GET requests in Axios interceptor to prevent Cloudflare/browser unauthenticated caching.
- * 
+ *
+ * - EDITED (Batch 2C - P2.9, VULN-30):
+ * • Changed `getArchivedNews` endpoint from `/market/news/archive` to `/market/news/archived` (canonical backend route;
+ *   backend `NewsHighlightController` dual-maps both `/archived` and `/archive` — the canonical, correctly-archived
+ *   endpoint now receives archived items).
+ *
  * - DO-NOT-DELETE RULE (ABSOLUTE):
  * This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions. 
  * It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
@@ -89,7 +94,7 @@ export const searchPosts = (query) => api.get(`/search?q=${encodeURIComponent(qu
 
 /* -------------------- News -------------------- */
 export const getNewsHighlights = () => api.get('/market/news/highlights');
-export const getArchivedNews = () => api.get('/market/news/archive');
+export const getArchivedNews = () => api.get('/market/news/archived');
 export const refreshNewsData = () => api.post('/news/admin/refresh');
 
 /* -------------------- Market / Movers -------------------- */
