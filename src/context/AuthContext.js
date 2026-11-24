@@ -108,6 +108,10 @@
  * - DO-NOT-DELETE RULE (ABSOLUTE):
  *   This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions.
  *   It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
+ * - EDITED (Phase 3.5 - VULN-24 Production Auth Diagnostic Redaction):
+ *   1. Changed `enableLogging: true` → `enableLogging: process.env.NODE_ENV !== 'production'` so Keycloak JS validation logging is dev-only.
+ *   2. `getStorageDump()` now returns the safe generic message `'Session diagnostic details are hidden in production.'` in production — raw `kc-*` `sessionStorage` PKCE verifiers/state tokens are no longer dumped into the Red Screen DOM.
+ *   3. Retained `useNonce: false`, `timeSkew: 86400`, `pkceMethod: 'S256'`, `responseMode: 'query'`, `silentCheckSsoRedirectUri`, singleton hydration shield, token refresh interval, and all circuit-breaker state machines 100% untouched (Rules 21/38).
  */
 import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
 import Keycloak from 'keycloak-js';
@@ -273,7 +277,7 @@ export const AuthProvider = ({ children }) => {
       responseMode: 'query',
       useNonce: false, // Bypasses Keycloak 25 OIDC nonce stripping incompatibility with keycloak-js 23/25
       timeSkew: 86400, // Tolerates VirtualBox clock drift against browser validation
-      enableLogging: true // Diagnostic mode to surface exact validation failures in the console
+      enableLogging: process.env.NODE_ENV !== 'production' // Diagnostic mode to surface exact validation failures in the console (dev only)
     };
 
     let forceLoginRetry = false;
@@ -320,6 +324,10 @@ export const AuthProvider = ({ children }) => {
 
     // Helper to safely dump relevant Keycloak storage items for diagnostics
     const getStorageDump = () => {
+      // VULN-24: In production, never dump raw kc-* sessionStorage diagnostics (PKCE verifiers/state tokens).
+      if (process.env.NODE_ENV === 'production') {
+        return 'Session diagnostic details are hidden in production.';
+      }
       let dump = "";
       try {
         for (let i = 0; i < sessionStorage.length; i++) {

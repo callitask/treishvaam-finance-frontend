@@ -81,6 +81,9 @@
  * - EDITED (Phase 0.5 - Pre-Deploy Surgical Patch, Nov 22 2026):
  *   • `/video-key/` ID extraction changed from `url.pathname.split(...)` to `url.pathname.slice("/video-key/".length)` — crafted duplicate-prefix paths like `/video-key/71/video-key/evil` now fail the `^[0-9]{1,18}$` check instead of silently passing; no behavior change for normal keys.
  *   • `/market/` ticker extraction changed from `url.pathname.split(...)` to `url.pathname.slice("/market/".length).replace(/\/$/, "")` — duplicate-prefix/traversal now rejected by the `^[A-Za-z0-9^.=_-]{1,24}$` check; optional trailing slash preserved.
+ * - EDITED (Phase 3.5 - VULN-26 XSS-Protection Disable & CSP-Nonced Preloaded State):
+ *   1. Changed `newHeaders.set("X-XSS-Protection", "1; mode=block")` → `newHeaders.set("X-XSS-Protection", "0")` (modern standard; eliminates legacy XSS-Auditor XS-Leaks).
+ *   2. In the `/category/` and `/market/` HTMLRewriter blocks: extracted the per-request CSP nonce from the response's `Content-Security-Policy` header (`cspHeader`, `nonceMatch`, `nonceAttr`) and replaced `<script>window.__PRELOADED_STATE__ = ...` with `<script${nonceAttr}>window.__PRELOADED_STATE__ = ...` so the preloaded hydration scripts carry the CSP nonce emitted by Next.js middleware. All Phase 0 `/sys/*` auth, verifiedBot bypass, strict Referer, `.slice()` validation, and Phase 13.1/13.5/13.7 logic untouched (Rules 21/38).
  */
 
 // =================================================================================
@@ -851,7 +854,7 @@ export default {
 
             newHeaders.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
             newHeaders.set("X-Content-Type-Options", "nosniff");
-            newHeaders.set("X-XSS-Protection", "1; mode=block");
+            newHeaders.set("X-XSS-Protection", "0");
             newHeaders.set("Referrer-Policy", "strict-origin-when-cross-origin");
             newHeaders.set("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=()");
 
@@ -1452,12 +1455,16 @@ export default {
 
                 if (!post) return addSecurityHeaders(response);
 
+                const cspHeader = response.headers.get("Content-Security-Policy") || "";
+                const nonceMatch = cspHeader.match(/'nonce-([^']+)'/);
+                const nonceAttr = nonceMatch ? ` nonce="${nonceMatch[1]}"` : "";
+
                 const rewritten = new HTMLRewriter()
                     .on("title", { element(e) { e.setInnerContent(post.title + " | Treishvaam Finance"); } })
                     .on('meta[name="description"]', { element(e) { e.setAttribute("content", post.metaDescription || post.title); } })
                     .on("head", {
                         element(e) {
-                            e.append(`<script>window.__PRELOADED_STATE__ = ${safeStringify(post)};</script>`, { html: true });
+                            e.append(`<script${nonceAttr}>window.__PRELOADED_STATE__ = ${safeStringify(post)};</script>`, { html: true });
                             e.append(`<link rel="alternate" type="text/markdown" href="/llms.txt">`, { html: true });
                             e.append(`<link rel="alternate" type="application/json+ld" href="/ontology.json">`, { html: true });
                         }
@@ -1509,11 +1516,15 @@ export default {
 
                 if (!marketData || !marketData.quoteData) return addSecurityHeaders(response);
 
+                const cspHeader = response.headers.get("Content-Security-Policy") || "";
+                const nonceMatch = cspHeader.match(/'nonce-([^']+)'/);
+                const nonceAttr = nonceMatch ? ` nonce="${nonceMatch[1]}"` : "";
+
                 const rewritten = new HTMLRewriter()
                     .on("title", { element(e) { e.setInnerContent(`${marketData.quoteData.name} (${marketData.quoteData.ticker}) | Treishvaam Finance`); } })
                     .on("head", {
                         element(e) {
-                            e.append(`<script>window.__PRELOADED_STATE__ = ${safeStringify(marketData)};</script>`, { html: true });
+                            e.append(`<script${nonceAttr}>window.__PRELOADED_STATE__ = ${safeStringify(marketData)};</script>`, { html: true });
                             e.append(`<link rel="alternate" type="text/markdown" href="/llms.txt">`, { html: true });
                             e.append(`<link rel="alternate" type="application/json+ld" href="/ontology.json">`, { html: true });
                         }

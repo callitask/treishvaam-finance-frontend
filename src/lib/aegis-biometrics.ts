@@ -41,7 +41,16 @@
  * This IMMUTABLE CHANGE HISTORY section must never be deleted,
  * truncated, rewritten, or regenerated.
  * Future AI must append only.
+ * - EDITED (Phase 3.5 - VULN-25 Decoupled Raw Biometric Minimization):
+ *   1. Introduced `const allowRawBiometrics = process.env.NEXT_PUBLIC_SEND_RAW_BIOMETRICS === 'true'` (default false) and changed the raw-fidelity gate to `if (!isStrictPrivacy && allowRawBiometrics)`: raw `X-Aegis-Biometric-Raw`/`biometricRaw` are now transmitted only when the dedicated opt-in is enabled AND strict privacy is not enforced; `NEXT_PUBLIC_ENFORCE_STRICT_PRIVACY`/GA4 behavior unchanged (100% GA4 fidelity preserved).
+ *   2. Kept mousemove/keydown jitter hashing, 15s cadence to `/api/v1/aegis/telemetry`, and the `X-Aegis-Biometric-Hash` header intact (matched by Backend `BehavioralValidator`).
  */
+
+// VULN-25: Decoupled Raw Biometric Minimization: raw behavioral-vector transmission
+// (`X-Aegis-Biometric-Raw` header + `biometricRaw` body field) is decoupled from the GA4
+// privacy toggle. Raw data is transmitted ONLY when the dedicated opt-in is enabled AND
+// strict privacy is not enforced. Default is false: only `X-Aegis-Biometric-Hash` is sent.
+const allowRawBiometrics = process.env.NEXT_PUBLIC_SEND_RAW_BIOMETRICS === 'true';
 
 export const initializeAegisTelemetry = () => {
     if (typeof window === 'undefined' || !window.crypto || !window.crypto.subtle) {
@@ -98,8 +107,8 @@ export const initializeAegisTelemetry = () => {
 
             const bodyPayload: any = { biometricHash: hashHex };
 
-            // Conditionally append full data fidelity payload based on Enterprise privacy toggle
-            if (!isStrictPrivacy) {
+            // VULN-25: raw vector (X-Aegis-Biometric-Raw / biometricRaw) is transmitted only when the dedicated raw-biometrics opt-in is enabled AND strict privacy is not enforced.
+            if (!isStrictPrivacy && allowRawBiometrics) {
                 headers['X-Aegis-Biometric-Raw'] = vector;
                 bodyPayload.biometricRaw = vector;
             }
