@@ -2,7 +2,7 @@
 
 **Project:** `treishvaam-finance-frontend`
 **Classification:** Internal — Engineering Reference
-**Verified against:** `src/context/AuthContext.js`, `ThemeContext.js`, `WatchlistContext.js`, `FloatingDockContext.js`, `src/hooks/useManagePosts.js`, `src/apiConfig.js` (per FIN-02 §9), market/news component imports, Enterprise Architecture Strategy §8 (bridge contract specification) — **and re-verified directly against the repository on 2026-08-23** (corrections: no 401 response interceptor exists; base-URL fallback is hardcoded; 4 endpoint paths fixed; provider tree fixed; WebSocket question closed — none exists).
+**Verified against:** `src/context/AuthContext.js`, `ThemeContext.js`, `WatchlistContext.js`, `FloatingDockContext.js`, `src/hooks/useManagePosts.js`, `src/apiConfig.js` (per FIN-02 §9), market/news component imports, Enterprise Architecture Strategy §8 (bridge contract specification) — re-verified on 2026-08-23, **and synchronized on 2026-11-25** against live `treishvaam-finance-frontend` (`dc700092` `main`).
 
 ---
 
@@ -39,9 +39,9 @@ flowchart TD
 
 Single Axios instance; all backend communication flows through it.
 
-- **Base URL:** `process.env.NEXT_PUBLIC_API_URL` **with a hardcoded fallback** `'https://backend.treishvaamgroup.com'` (`apiConfig.js:20`; same pattern in `faroConfig.js:38`, `aegis-biometrics.ts:91`, the GEO route handlers, and the two `generateMetadata` pages — *corrected 2026-08-23: earlier "never hardcoded" contradicted FE-04 §10's own rule; the fallback exists and is real*).
-- **Auth attachment:** Keycloak JWT attached as `Authorization: Bearer <token>` via a **request interceptor** (`setAuthToken`, `apiConfig.js:33-41`). **Correction 2026-08-23:** there is **no response interceptor, no 401 handling, no retry** — token refresh happens exclusively on the unconditional 60 s `updateToken(70)` interval (`AuthContext.js:465-482`); a 401 between refresh ticks simply surfaces as an error to the caller.
-- **Tenant isolation:** server-side and Worker-initiated fetches carry `X-Tenant-ID: finance` (Worker-injected on all proxied browser calls; the category SSR page sets it explicitly — the GEO handlers currently do **not**); browser-originated calls reach the backend through the Worker proxy, which injects/validates tenant + signature headers (FE-02 §5).
+- **Base URL:** `process.env.NEXT_PUBLIC_API_URL` **with a hardcoded fallback** `'https://backend.treishvaamgroup.com'` (`apiConfig.js:31`; same pattern in `faroConfig.js:48`, `aegis-biometrics.ts:100`, the GEO route handlers, and the two `generateMetadata` pages; `src/config.js` reads `process.env.NEXT_PUBLIC_API_URL` with local dev fallback `'http://localhost:8080'`, removing legacy `REACT_APP_API_URL`).
+- **Auth & Cache-Control attachment:** Keycloak JWT attached as `Authorization: Bearer <token>` via a **request interceptor** (`setAuthToken`, `apiConfig.js:40-59`), which also stamps `Cache-Control: no-cache, no-store, must-revalidate` + `Pragma: no-cache` on `/admin`, `/draft`, `/posts/admin`, and all non-GET requests. There is **no response interceptor, no 401 handling, no retry** — token refresh happens exclusively on the unconditional 60 s `updateToken(70)` interval (`AuthContext.js:479-490`); a 401 between refresh ticks simply surfaces as an error to the caller.
+- **Tenant isolation:** server-side and Worker-initiated fetches carry `X-Tenant-ID: finance` (Worker-injected on all proxied browser calls and explicitly added by `buildAegisSsrHeaders()` across all 5 SSR/GEO Next.js routes — **OP-18 CLOSED**); browser-originated calls reach the backend through the Worker proxy, which injects/validates tenant + signature headers (FE-02 §5).
 
 ### 3.1 Verified API Function Catalogue (by import evidence)
 
@@ -57,7 +57,7 @@ Single Axios instance; all backend communication flows through it.
 
 ### 3.2 Direct Endpoint References (verified in components/docs)
 
-**Corrected list 2026-08-23 (each verified in `apiConfig.js` / consumers):** `/api/v1/analytics` + `/api/v1/analytics/filters` (AudiencePage — **no `/analytics/realtime` endpoint exists in the codebase**) · `/api/v1/status/history` (ApiStatusPage — **not** `/api/v1/status`) · `/api/v1/files/upload` · `/api/v1/search?q=` (autocomplete triggers at `q.length > 1`) · `/api/v1/market/news/highlights` (newshighlight widgets — the `/api/v1/news-highlights/ticker` path never existed; note `LoginPage.js:59` separately calls `${apiUrl}/api/news-highlights`, missing `/v1`) · `/api/v1/aegis/telemetry` · `/api/v1/aegis/tarpit/trap` (Worker rewrite only — no backend handler, OP-05) · `/api/v1/uploads/...` (media; ⚠ `BlogEditorPage.js:164,178` builds `/api/uploads/...` missing `/v1` for previews — OP-19) · `/api/public/geo/*` · `/api/public/sitemap/*`.
+**Verified list (2026-11-25):** `/api/v1/analytics` + `/api/v1/analytics/filters` (AudiencePage — **no `/analytics/realtime` endpoint exists in the codebase**) · `/api/v1/status/history` (ApiStatusPanel — **not** `/api/v1/status`) · `/api/v1/files/upload` · `/api/v1/search?q=` (autocomplete triggers at `q.length > 1`) · `/api/v1/market/news/highlights` + `/api/v1/market/news/archived` (`getArchivedNews` fixed from `/archive` → `/archived` in VULN-30; note `LoginPage.js` separately calls `${apiUrl}/api/news-highlights`, missing `/v1`) · `/api/v1/aegis/telemetry` · `/api/v1/aegis/tarpit/trap` (**OP-05 RESOLVED** — backend `AegisTarpitController` live) · `/api/v1/uploads/...` (**OP-19 RESOLVED** — `BlogEditorPage.js` preview URLs fixed to `${API_URL}/api/v1/uploads/...`, while regex parsing stays compatible with legacy `/api/uploads/`) · `/api/public/geo/*` · `/api/public/sitemap/*`.
 
 ## 4. Bridge Contract Mapping (`CROSS-SYSTEM-CONTEXT.md`)
 
@@ -65,7 +65,7 @@ The bridge file is the canonical source for payload schemas. Mapping of its cont
 
 | Bridge Contract Item | Frontend Implementation | Status |
 | :--- | :--- | :--- |
-| `X-AEGIS-Signature` / `X-AEGIS-Timestamp` (HMAC-SHA-512) | **Corrected 2026-08-23:** the Worker is the primary signer — but **not** the exclusive one. The Next.js server layer also signs with the same `AEGIS_EDGE_SECRET`: the category article page signs the correct 3-part payload with `clientIp='127.0.0.1'` + `X-Aegis-Edge-Timestamp` (valid), while the three GEO route handlers (`app/llms.txt|ai-feed.md|ontology.json/route.ts:32,48-50`) sign **2-part** (`path:timestamp`) with header **`X-Aegis-Timestamp`** — guaranteed 403 against the backend filter (backend OP-18; their KV-first fallbacks currently mask it). Browser code itself never signs | ⚠ Open (OP-18) |
+| `X-AEGIS-Signature` / `X-AEGIS-Timestamp` (HMAC-SHA-512) | **OP-18 CLOSED (2026-11-25):** Worker `generateEdgeSignature()` signs browser/proxy/cron calls (`path:timestamp:ip`), and all 5 Edge SSR/GEO routes (`app/llms.txt/route.ts`, `app/ai-feed.md/route.ts`, `app/ontology.json/route.ts`, `app/market/[ticker]/page.tsx`, `app/category/.../page.tsx`) now share `buildAegisSsrHeaders()` in `src/lib/aegis-edge-signer.ts` (`path:timestamp:127.0.0.1` + `X-Aegis-Edge-Signature`, `X-Aegis-Edge-Timestamp` ms, `X-Aegis-Client-IP`, `X-Tenant-ID: finance`). Browser code itself never signs | ✅ Closed (OP-18 Resolved) |
 | `X-Request-ID` (UUIDv4) | **Resolved 2026-08-23:** generated server-side by the backend's `RequestIdFilter` (backend BE-01 §5); neither the Worker nor the frontend emits it | ✅ Closed |
 | `Authorization: Bearer JWT` | Axios interceptor via `setAuthToken()` | ✅ Verified |
 | `POST /api/v1/auth/login` · `POST /api/v1/auth/refresh` | Not called directly — token acquisition/refresh handled by `keycloak-js` OIDC (realm `treishvaam`, client `finance-app`) against the Keycloak IdP that fronts these flows | ✅ Verified (equivalent flow, see FE-04) |
@@ -97,7 +97,7 @@ The bridge file is the canonical source for payload schemas. Mapping of its cont
 
 | Store | Keys | Purpose |
 | :--- | :--- | :--- |
-| `localStorage` | `color-theme`, `user-watchlist` | Preferences |
+| `localStorage` | `color-theme`, `user-watchlist`, `treishvaam_offline_analytics_v1` | Preferences + FIFO offline analytics queue (max 100 events in `src/faroConfig.js`, flushed on `online` / 3s delay) |
 | `sessionStorage` | `kc_silent_sso_failed`, `kc_fatal_loop_breaker`, `kc_fatal_error_msg`, `kc_auth_retry`, `kc_login_lock_time`, `kc-*` (adapter keys) | Auth circuit breakers (FE-04 §6) |
 | Service Worker (Serwist) | API `NetworkFirst` · static `CacheFirst` · HTML `StaleWhileRevalidate` | Offline/PWA (FE-01 §7.3) |
 | Edge KV / CDN | `geo:finance:*`, `sitemap:finance:*`, `aegis:*` | Owned by Worker (FE-02) |

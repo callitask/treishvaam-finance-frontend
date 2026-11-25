@@ -4,10 +4,10 @@
 **Domain:** Frontend & Edge Tier (Treishvaam Group Enterprise Platform)
 **Classification:** Internal — Engineering Reference
 **Status:** Authoritative. Supersedes in-repo `/docs/FIN-01/02/03` documents, which were absorbed into this suite as verified source material.
-**Verified against:** `FRONTEND_Finance_00_DirectoryMap.md`, `FRONTEND_Finance_00_IndexMap.md`, Frontend Code Parts 1–5, `MASTER_DOCUMENTATION_BLUEPRINT.md`, `TREISHVAAM_ENTERPRISE_ARCHITECTURE_STRATEGY.md` — **and re-verified directly against the full frontend repository on 2026-08-23** (corrections: `/` route rendering, ModSecurity reference, audience/api-status endpoint rows, §4.1 tenant-header claim, component count, `.roo/`).
+**Verified against:** `FRONTEND_Finance_00_DirectoryMap.md`, `FRONTEND_Finance_00_IndexMap.md`, Frontend Code Parts 1–5, `MASTER_DOCUMENTATION_BLUEPRINT.md`, `TREISHVAAM_ENTERPRISE_ARCHITECTURE_STRATEGY.md` — re-verified against the full frontend repository on 2026-08-23, **and synchronized on 2026-11-25** against live `treishvaam-finance-frontend` (`dc700092` `main` + Batch A `worker/worker.js` draft-prefix fix).
 
 > [!NOTE]
-> **2026-08-23 correction summary:** ① `app/page.tsx` renders `src/pages/BlogPage.js` (same as `/home`) — **not** `LandingPage` (that component is only reachable from the dead CRA entry `src/App.js`); ② "Nginx/ModSecurity" below is corrected to OpenResty (ModSecurity was stripped from the origin — see backend DOCS_AUDIT_REPORT critical #7); ③ `/dashboard/audience` consumes `/api/v1/analytics` + `/api/v1/analytics/filters` (no `/realtime` endpoint exists); ④ `/dashboard/api-status` consumes `/api/v1/status/history` (no `/api/v1/status` route); ⑤ §4.1's "all handler fetches include `X-Tenant-ID`" holds only for the category page; ⑥ ~90 component files (not ~150); ⑦ `.roo/` does not exist.
+> **2026-08-23 → 2026-11-25 verification summary:** ① `app/page.tsx` renders `src/pages/BlogPage.js` (same as `/home`) — **not** `LandingPage` (only reachable from dead CRA entry `src/App.js`); ② origin proxy is OpenResty Nginx (JA3 Lua; ModSecurity was stripped); ③ `/dashboard/audience` consumes `/api/v1/analytics` + `/api/v1/analytics/filters` (auth-gated on `!authLoading && isAuthenticated`); ④ `/dashboard/api-status` consumes `/api/v1/status/history` (auth-gated); ⑤ **OP-18 CLOSED (2026-11-25):** all 5 SSR/GEO routes now sign 3-part HMAC-SHA-512 with `X-Tenant-ID: finance` via `src/lib/aegis-edge-signer.ts`; ⑥ ~90 component files; ⑦ `.roo/` does not exist.
 
 ---
 
@@ -53,8 +53,8 @@ All routes are defined exclusively by `app/**` files. `next.config.mjs` enforces
 | `/privacy` | `app/privacy/page.tsx` | `src/pages/PrivacyPage.js` | `"use client"` wrapper | Public | |
 | `/terms` | `app/terms/page.tsx` | `src/pages/TermsPage.js` | Static metadata | Public | Canonical + OG exported |
 | `/login` | `app/login/page.tsx` (+ `layout.tsx`) | `src/pages/LoginPage.js` | Minimal-chrome layout | Public | Login layout omits Navbar/Footer |
-| `/market/[ticker]` | `app/market/[ticker]/page.tsx` | `src/pages/MarketDetailPage.js` | Dynamic per-ticker | Public | Worker injects per-ticker SEO state |
-| `/category/[categorySlug]/[postSlug]/[id]` | `app/category/.../page.tsx` | `src/pages/SinglePostPage.js` | `generateMetadata()` + JSON-LD | Public | Most SEO-critical route; Edge fetch must send `X-Tenant-ID: finance` |
+| `/market/[ticker]` | `app/market/[ticker]/page.tsx` | `src/pages/MarketDetailPage.js` | Dynamic per-ticker (`generateMetadata()`) | Public | Calls `buildAegisSsrHeaders()` (`X-Tenant-ID: finance` + 3-part HMAC); Worker injects per-ticker SEO state |
+| `/category/[categorySlug]/[postSlug]/[id]` | `app/category/.../page.tsx` | `src/pages/SinglePostPage.js` | `generateMetadata()` | Public | Most SEO-critical route; uses `buildAegisSsrHeaders()` (`X-Tenant-ID: finance` + 3-part HMAC) |
 | `/dashboard` | `app/dashboard/page.tsx` (+ `layout.tsx` guard) | `src/pages/DashboardPage.js` | Client | **Authenticated** | `DashboardLayout` auth gate → `/login` |
 | `/dashboard/blog/new` | `app/dashboard/blog/new/page.tsx` | `src/pages/BlogEditorPage.js` | Client | PUBLISHER+ | Tiptap v3 CMS editor |
 | `/dashboard/blog/edit/[userFriendlySlug]/[id]` | `app/dashboard/blog/edit/.../page.tsx` | `src/pages/BlogEditorPage.js` (edit mode) | Client | EDITOR+ | Optimistic-lock `version` field |
@@ -68,12 +68,12 @@ All routes are defined exclusively by `app/**` files. `next.config.mjs` enforces
 
 | Route | Source | Backend Endpoint | Content-Type | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `/llms.txt` | `app/llms.txt/route.ts` | `GET /api/public/geo/llms.txt` | `text/plain` | Worker serves KV-cached version to AI bots first; this handler is the backend fallback |
-| `/ai-feed.md` | `app/ai-feed.md/route.ts` | `GET /api/public/geo/ai-feed.md` | `text/markdown` | Same KV-first behavior |
-| `/ontology.json` | `app/ontology.json/route.ts` | `GET /api/public/geo/ontology.json` | `application/json` | JSON-LD ontology graph |
+| `/llms.txt` | `app/llms.txt/route.ts` | `GET /api/public/geo/llms.txt` | `text/plain` | Worker serves KV-cached version first; handler uses `buildAegisSsrHeaders()` (`X-Tenant-ID: finance` + 3-part HMAC) + static fallback |
+| `/ai-feed.md` | `app/ai-feed.md/route.ts` | `GET /api/public/geo/ai-feed.md` | `text/markdown` | Same KV-first + `buildAegisSsrHeaders()` + static fallback |
+| `/ontology.json` | `app/ontology.json/route.ts` | `GET /api/public/geo/ontology.json` | `application/ld+json` | JSON-LD ontology graph (`buildAegisSsrHeaders()` + Phase 13.7 merge + static fallback) |
 | `/opensearch.xml` | `app/opensearch.xml/route.ts` | Self-contained (generated inline) | `application/opensearchdescription+xml` | Browser search discovery |
 
-**Tenant-header reality (corrected 2026-08-23):** only the article page's server fetch sends `X-Tenant-ID: finance` (`app/category/.../page.tsx:119`). The three GEO route handlers send only their signature headers (`X-Aegis-Timestamp` + `X-Aegis-Edge-Signature` — the 2-part OP-18 bug), and `/market/[ticker]`'s `generateMetadata` fetch sends **no custom headers at all**. The Worker remains the component that injects `X-Tenant-ID: finance` unconditionally on every proxied browser request.
+**Tenant-header & SSR signing reality (verified 2026-11-25 — OP-18 CLOSED):** all 5 Edge SSR/GEO routes (`app/llms.txt/route.ts`, `app/ai-feed.md/route.ts`, `app/ontology.json/route.ts`, `app/market/[ticker]/page.tsx`, and `app/category/[categorySlug]/[postSlug]/[id]/page.tsx`) now call `buildAegisSsrHeaders()` from `src/lib/aegis-edge-signer.ts`, sending `X-Tenant-ID: finance` alongside the unified 3-part HMAC-SHA-512 headers (`X-Aegis-Edge-Signature`, `X-Aegis-Edge-Timestamp` ms, `X-Aegis-Client-IP: 127.0.0.1`). The Worker remains the component that injects `X-Tenant-ID: finance` unconditionally on every proxied browser request.
 
 ### 4.2 Middleware Coverage
 

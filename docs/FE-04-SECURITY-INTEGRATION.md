@@ -2,10 +2,10 @@
 
 **Project:** `treishvaam-finance-frontend`
 **Classification:** Internal — Engineering Reference — **Security-Critical**
-**Verified against:** `middleware.ts`, `next.config.mjs`, `src/context/AuthContext.js` (full immutable history), `src/components/PrivateRoute.js`, `AegisTelemetry.tsx`, `src/lib/aegis-biometrics.ts` (per FIN-01/02), `dompurify` usage in `SinglePostPage` — **and re-verified against the full repository on 2026-08-23**.
+**Verified against:** `middleware.ts`, `next.config.mjs`, `src/context/AuthContext.js` (full immutable history), `src/components/PrivateRoute.js`, `AegisTelemetry.tsx`, `src/lib/aegis-biometrics.ts`, `src/lib/aegis-edge-signer.ts`, `SinglePostPage.js` + `AnnotatableProse.js`, `worker/worker.js`, `public/_headers` — **re-verified against the full repository on 2026-11-25**.
 
 > [!WARNING]
-> **2026-08-23 correction summary (all code-evidenced, security-relevant):** ① biometric hashing is WebCrypto **SHA-256**, not SHA3-256 (`aegis-biometrics.ts:87`); ② the **raw biometric vector is transmitted by default** (`X-Aegis-Biometric-Raw` + `biometricRaw` body field unless `NEXT_PUBLIC_ENFORCE_STRICT_PRIVACY=true`, which ships as `"false"`) — the "raw vectors never leave the browser" claim was wrong; ③ article HTML is **not** DOMPurify-sanitized on insertion — see §7 for the actual (weaker) mechanism; ④ the Worker's COOP/CORP matrix row corrected (`same-origin-allow-popups`, CORP deleted — mirrors middleware); ⑤ telemetry listeners are **mousemove + keydown only** (no scroll); ⑥ the Worker is the primary but **not sole** HMAC signer (Next.js server layer also signs — see §1.1/FE-03 §4).
+> **2026-11-25 verification summary (code-evidenced, security-relevant):** ① biometric hashing uses WebCrypto **SHA-256** (`aegis-biometrics.ts:96`), and raw vector transmission (`X-Aegis-Biometric-Raw` + `biometricRaw`) is now **OFF by default** (VULN-25 opt-in via `NEXT_PUBLIC_SEND_RAW_BIOMETRICS === 'true'`, decoupled from `NEXT_PUBLIC_ENFORCE_STRICT_PRIVACY`); ② article HTML **is** sanitized in `SinglePostPage.js` via SSR `sanitizeSsrHtml()` + client `DOMPurify.sanitize()` with a YouTube-only `uponSanitizeElement` iframe hook before passing `sanitizedContent` to `AnnotatableProse.js` (§7); ③ Worker `addSecurityHeaders()` sets `X-XSS-Protection: 0` (VULN-26), `COOP: same-origin-allow-popups`, and deletes CORP, while `next.config.mjs` removed CORP (VULN-27) — `public/_headers` remains on disk (§8); ④ telemetry listeners are **mousemove + keydown only** (no scroll); ⑤ **OP-18 CLOSED:** all 5 SSR/GEO Next.js routes use unified 3-part `src/lib/aegis-edge-signer.ts`.
 
 ---
 
@@ -17,19 +17,19 @@ Client-side code is the **weakest link by definition** — it runs on hostile ma
 
 | AEGIS Layer | Touchpoint in this Tier |
 | :--- | :--- |
-| L1 — PQC (Dilithium5) | Backend-enforced on root identity/admin tokens. No client-side PQC code exists or is required. |
-| L2 — ZKP Admin Gating | Enforced server-side on `/api/v1/admin/**` via Go ZKP microservice. No client proof generation in provided frontend code — ⚠ Requires clarification on the admin-console interaction path. |
-| L3 — L4-ADA Deception | Worker KV block/tarpit gating (FE-02 §6); clients see 403 or tarpit behavior only. |
-| L4 — Edge Signatures | Worker `generateEdgeSignature()` — primary signer (*correction 2026-08-23: not the sole one — the Next.js server layer signs too: the category SSR page correctly (3-part, `clientIp='127.0.0.1'`, `X-Aegis-Edge-Timestamp`); the GEO route handlers incorrectly (2-part + `X-Aegis-Timestamp` → 403, backend OP-18)*). |
-| L5 — Entropy/Behavioral | **`AegisTelemetry.tsx`** client-side biometric hashing (§9); backend `ShannonEntropyCalculator` remains authoritative. |
+| L1 — PQC (ML-DSA-87) | Backend-enforced via BouncyCastle `1.87` FIPS 204 `ML-DSA-87` (`liboqs-java` banned). No client-side PQC code exists or is required. |
+| L2/L3 — ZKP Admin Gating | Enforced server-side on `/api/v1/admin/**` and `/api/v1/admin/actions/analytics/heal` (`X-AEGIS-ZKP` header in `apiConfig.js`) via the Go BN254 Groth16 ZKP microservice (`aegis-zkp-service`). |
+| L4-ADA Deception | Worker KV block/tarpit gating (FE-02 §6; `AegisTarpitController` live at `/api/v1/aegis/tarpit/trap` — OP-05 resolved); IP-ban bypass restricted to `verifiedBot === true`. |
+| L4 — Edge Signatures | Worker `generateEdgeSignature()` + unified 3-part `src/lib/aegis-edge-signer.ts` (`buildAegisSsrHeaders()`) across all 5 SSR/GEO Next.js routes (**OP-18 CLOSED**). |
+| L5 — Entropy/Behavioral | **`AegisTelemetry.tsx`** client-side SHA-256 hashing (§9; raw vector OFF by default via `NEXT_PUBLIC_SEND_RAW_BIOMETRICS`); backend `ShannonEntropyCalculator` (explicit VThread-safe `queryString` entropy) + `AegisEntropyManager`. |
 | L6 — PQC-JWT + RBAC | Keycloak realm roles (`realm_access.roles`) checked in `PrivateRoute`/dashboard gating; authoritative RBAC at backend. |
 | L7 — Rate Limiting | Redis/Bucket4j at backend; no client-side limiter by design. |
-| L8 — Sanitization | **DOMPurify** client-side render sanitization (§7) + backend dual-stage sanitization. |
-| L9 — MTD | Worker temporal path translation via `aegis:mtd:manifest`. |
+| L8 — Sanitization | Client `DOMPurify` + YouTube-only iframe hook + SSR `sanitizeSsrHtml()` in `SinglePostPage.js` (§7) + backend `HtmlSanitizationService` (Jsoup + YouTube-only iframes + `preserveRelativeLinks(true)`), `HtmlMaterializerService` escaping, `ContentIntegrityService` HMAC, and OWASP LLM01 `GeoPromptSanitizer`. |
+| L9 — MTD | Worker temporal path translation via `aegis:mtd:manifest` + `AegisTemporalPathManager`. |
 
 ## 2. Authentication Architecture (Keycloak OIDC)
 
-**Configuration (verified):** realm `treishvaam`, client `finance-app`, `url` from `NEXT_PUBLIC_AUTH_URL` (trailing-slash-stripped, HTTPS-forced except localhost), `pkceMethod: 'S256'`, `responseMode: 'query'`, `checkLoginIframe: false`, `useNonce: false`, `timeSkew: 86400`, `enableLogging: true`. Silent SSO via `/silent-check-sso.html`. Login redirect: `origin + '/dashboard'`.
+**Configuration (verified):** Keycloak **`26.8.2-3`** server, realm `treishvaam`, client `finance-app`, `url` from `NEXT_PUBLIC_AUTH_URL` (trailing-slash-stripped, HTTPS-forced except localhost), `pkceMethod: 'S256'`, `responseMode: 'query'`, `checkLoginIframe: false`, `useNonce: false`, `timeSkew: 86400`, **`enableLogging: process.env.NODE_ENV !== 'production'`** (dev-only). Production `getStorageDump()` (VULN-24) is redacted to `'Session diagnostic details are hidden in production.'` — no raw `kc-*` `sessionStorage` keys (PKCE verifiers/state tokens) are dumped into the production Red Screen DOM. Silent SSO via `/silent-check-sso.html`. Login redirect: `origin + '/dashboard'`.
 
 ```mermaid
 sequenceDiagram
@@ -94,14 +94,15 @@ sequenceDiagram
 - Role surface: `realm_access.roles`; `isAdmin = roles.includes('admin') || roles.includes('publisher')`. Page-level tiers (PUBLISHER+/EDITOR+/ADMIN) per FE-00 §4.
 - **Invariant:** client gating is UX, not security — the backend re-validates every request through AEGIS L6.
 
-## 5. Content Security Policy (Nonce-Based)
+## 5. Content Security Policy (Nonce-Based) & Middleware CVE Gates
 
-`middleware.ts` (Edge) generates `nonce = btoa(crypto.randomUUID())` per request:
+`middleware.ts` (Edge) enforces header-level CVE blocks and generates `nonce = btoa(crypto.randomUUID())` per request:
 
-- `script-src 'self' 'nonce-{n}' 'strict-dynamic' https://www.googletagmanager.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://pagead2.googlesyndication.com`
-- `style-src 'self' 'nonce-{n}' https://fonts.googleapis.com` · `font-src 'self' data: https://fonts.gstatic.com`
-- `connect-src` locked to `*.treishvaamgroup.com`, `backend.treishvaamgroup.com`, GA endpoints, Cloudflare Insights, AdSense
-- `frame-src 'self' *.treishvaamgroup.com backend.treishvaamgroup.com` · `frame-ancestors 'self'` · `object-src 'none'` · `base-uri 'self'` · `form-action 'self'` · `upgrade-insecure-requests`
+- **CVE-2025-29927 & CVE-2025-55182 gate:** rejects any request carrying `x-middleware-subrequest` or `next-action` with `403 Forbidden`; strips external `x-middleware-prefetch` headers (when `next-router-prefetch` is absent) to prevent cache-poisoning DoS.
+- `script-src 'self' 'nonce-{n}' 'strict-dynamic' https://www.googletagmanager.com https://cloudflareinsights.com https://static.cloudflareinsights.com https://pagead2.googlesyndication.com` (the Worker injects this same per-request `nonce` onto `<script nonce="...">window.__PRELOADED_STATE__ = ...</script>` in `/category/` and `/market/` HTMLRewriter blocks)
+- `style-src 'self' 'nonce-{n}' 'sha256-3pRED1tOXas1FXFoPb9TGCjmYe9XQsmO9OV23khV2nY=' https://fonts.googleapis.com` · `font-src 'self' data: https://fonts.gstatic.com`
+- `connect-src` locked to `*.treishvaamgroup.com`, `backend.treishvaamgroup.com`, GA endpoints, Cloudflare Insights, AdSense, Google Fonts
+- `frame-src 'self' *.treishvaamgroup.com backend.treishvaamgroup.com` · `media-src 'self' blob: data: https:` · `worker-src 'self' blob:` · `frame-ancestors 'self'` · `object-src 'none'` · `base-uri 'self'` · `form-action 'self'` · `upgrade-insecure-requests`
 
 > [!WARNING]
 > **Non-negotiables:** `'unsafe-inline'` and `'unsafe-eval'` must never appear in `script-src`/`style-src`. `Buffer.from()` must never be used in middleware (Edge Runtime crash — use `btoa()`). The nonce must never be logged, stored, or reused. `silent-check-sso.html` is the sole, deliberate inline-script exemption (static Keycloak iframe cannot receive the dynamic nonce; blocking it traps users in `CSP_BLOCK_OR_UNDEFINED` auth loops).
@@ -121,8 +122,8 @@ Breaker states clear on successful authentication or explicit user reset (`sessi
 
 | Vector | Defense |
 | :--- | :--- |
-| Tiptap-rendered article HTML | **⚠ CORRECTED 2026-08-23 — no DOMPurify on the insertion path.** `SinglePostPage.js:147-150` only regex-strips `src="[object Object]"`, then `AnnotatableProse.js:209` renders via raw `dangerouslySetInnerHTML`. DOMPurify **is** in the dependency tree but is used only in `src/utils/blogUtils.js:13` for plain-text extraction (`ALLOWED_TAGS: []`). Content trust currently rests on the **backend publish pipeline** (server-side sanitization at L8 + `content_signature` integrity HMAC) — if frontend defense-in-depth is required, wrap article HTML in `DOMPurify.sanitize()` before the `dangerouslySetInnerHTML` call (tracked as a security gap, not a verified behavior) |
-| Worker JSON injection | `safeStringify()` escaping `<`, `>`, `&` in `window.__PRELOADED_STATE__` (verified) |
+| Tiptap-rendered article HTML | **Verified live (2026-11-25):** **`SinglePostPage.js`** sanitizes article HTML in `sanitizedContent` `useMemo` before passing `content={sanitizedContent}` to **`AnnotatableProse.js:209`** (`React.memo` wrapper rendering `dangerouslySetInnerHTML={{ __html: content }}`): (1) **SSR** (`typeof window === 'undefined'`, `SinglePostPage.js:68-78,213`) runs `sanitizeSsrHtml()`, stripping `<script>`, `<iframe>`, `<object>`, `<embed>`, inline `on*=` event handlers, and neutralizing `javascript:`/`vbscript:`/`data:text/html` `href`/`src` values; (2) **Client** (`SinglePostPage.js:80-92,215-219`) registers a one-time DOMPurify `uponSanitizeElement` hook (`addDompurifyIframeHook()`, guarded by `dompurifyIframeHookAdded`) removing any `<iframe>` whose `src` does not match `^https://(www\.)?(youtube\.com/embed/\|youtube-nocookie\.com/embed/)[A-Za-z0-9_-]+([?&#].*)?$`, then calls `DOMPurify.sanitize(processed, { ADD_TAGS: ['video', 'source', 'iframe'], ADD_ATTR: [...] })`; (3) **Plain-text snippets** (`src/utils/blogUtils.js:13`) strip all tags (`ALLOWED_TAGS: []`). Paired server-side with `HtmlSanitizationService` (Jsoup safelist + YouTube-only iframes + `preserveRelativeLinks(true)`), `HtmlMaterializerService` escaping, and `ContentIntegrityService` HMAC verification (`app.security.block-tampered-posts`). |
+| Worker JSON injection | `safeStringify()` escaping `<`, `>`, `&` inside CSP-nonced `<script nonce="...">window.__PRELOADED_STATE__ = ...</script>` (verified) |
 | Annotation/reader tools | Fully client-side; zero third-party script evaluation; snipping tool excludes `.treish-no-capture` elements |
 | SSR SSG artifact | `#server-content` div removed on mount (stale-HTML purge) |
 
@@ -130,18 +131,18 @@ Breaker states clear on successful authentication or explicit user reset (`sessi
 
 | Header | middleware.ts | next.config.mjs | Worker `addSecurityHeaders()` |
 | :--- | :--- | :--- | :--- |
-| Content-Security-Policy | ✅ nonce-based | — | Report-Only variant deleted |
-| Cross-Origin-Opener-Policy | `same-origin-allow-popups` | `same-origin-allow-popups` | **`same-origin-allow-popups`** (*corrected 2026-08-23 — `worker.js:320`; the old "same-origin asymmetry" no longer exists*) |
-| Cross-Origin-Resource-Policy | deleted | `same-site` | **deleted (not set)** (*corrected 2026-08-23 — `worker.js:321`*) |
+| Content-Security-Policy | ✅ nonce-based (`btoa`) | — | Report-Only variant deleted; nonce extracted for `__PRELOADED_STATE__` |
+| Cross-Origin-Opener-Policy | `same-origin-allow-popups` | `same-origin-allow-popups` | `same-origin-allow-popups` |
+| Cross-Origin-Resource-Policy | deleted | **— (removed in VULN-27)** | deleted (not set) |
 | X-Permitted-Cross-Domain-Policies | `none` | `none` | `none` |
-| HSTS / nosniff / XSS-Protection / Referrer-Policy / Permissions-Policy | — | — | ✅ full set (HSTS `max-age=63072000; includeSubDomains; preload`) |
+| HSTS / nosniff / XSS-Protection / Referrer-Policy / Permissions-Policy | — | — | HSTS `max-age=63072000; includeSubDomains; preload`, `nosniff`, **`X-XSS-Protection: 0`** (VULN-26), `strict-origin-when-cross-origin`, `Permissions-Policy` |
 
 > [!WARNING]
-> **Static override risk (added 2026-08-23):** `public/_headers` still ships `COOP: same-origin`, `CORP: same-site`, `HSTS: max-age=31536000` — overriding the table above for any asset Cloudflare Pages applies it to. See FE-02 §11.
+> **Live `public/_headers` status on disk (verified 2026-11-25):** `public/_headers` **still exists** (9 lines) setting `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`, `Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=()`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-site`, and `X-Permitted-Cross-Domain-Policies: none`. For Worker-proxied responses, `addSecurityHeaders()` overrides COOP/CORP/HSTS cleanly; for any static asset served directly by Cloudflare Pages without Worker header normalization, those stale `public/_headers` values remain active until the file is deleted or updated in a code pass (see FE-02 §11, §14).
 
 ## 9. AEGIS Client Telemetry (L5-BIE)
 
-`AegisTelemetry.tsx` (`'use client'`, never SSR): passive **mousemove + keydown** listeners (*corrected 2026-08-23 — no scroll listener, `aegis-biometrics.ts:124-125`*); behavioral vectors hashed **client-side** via WebCrypto **SHA-256** (`aegis-biometrics.ts:87` — `crypto.subtle.digest('SHA-256', …)`; *earlier SHA3-256 claims in this doc and the README were wrong*). **Transmission reality (corrected):** the hash goes in `X-Aegis-Biometric-Hash`, and **by default the raw vector is also transmitted** — `X-Aegis-Biometric-Raw` header + `biometricRaw` body field — unless `NEXT_PUBLIC_ENFORCE_STRICT_PRIVACY=true` (the worker's `[vars]` ships it as `"false"`). So "raw biometric vectors never leave the browser" only holds in strict-privacy mode. Endpoint: `POST /api/v1/aegis/telemetry` every 15 s. Feeds backend behavioral/entropy engines (L5).
+`AegisTelemetry.tsx` (`'use client'`, never SSR): passive **mousemove + keydown** listeners (no scroll listener, `aegis-biometrics.ts:133-134`); behavioral vectors (`keystrokeCount:mouseDistance:jitterSum`) hashed **client-side** via WebCrypto **SHA-256** (`aegis-biometrics.ts:96` — `crypto.subtle.digest('SHA-256', …)`). **Transmission posture (VULN-25 — verified 2026-11-25):** only `X-Aegis-Biometric-Hash` / `biometricHash` is transmitted by default. The raw behavioral vector (`X-Aegis-Biometric-Raw` header + `biometricRaw` body field) is **OFF by default** and sent **only** when `NEXT_PUBLIC_SEND_RAW_BIOMETRICS === 'true'` AND `NEXT_PUBLIC_ENFORCE_STRICT_PRIVACY !== 'true'` (`aegis-biometrics.ts:53,111`), decoupled from the GA4 privacy toggle. Endpoint: `POST /api/v1/aegis/telemetry` every 15 s. Feeds backend behavioral/entropy engines (L5).
 
 ## 10. Secrets & Environment Hygiene
 
@@ -162,5 +163,5 @@ Breaker states clear on successful authentication or explicit user reset (`sessi
 | 1 | Explicit CSRF token mechanism (if any) for cookie-bearing endpoints (§3) — *backend confirmed CSRF-disabled + stateless Bearer (BE-02 §2), so this is closed: no CSRF tokens exist by design* |
 | 2 | Client-side participation in ZKP admin gating (§1.1) — still open; no client proof generation exists in the repo |
 | 3 | ~~`X-Request-ID` generation point~~ — **closed 2026-08-23:** backend `RequestIdFilter` generates it server-side; the frontend/Worker never set it |
-| 4 | **NEW** — article HTML rendered via `dangerouslySetInnerHTML` without DOMPurify on the insertion path (§7) |
-| 5 | **NEW** — raw biometric vector transmitted by default unless strict-privacy mode (§9) |
+| 4 | ~~article HTML rendered via `dangerouslySetInnerHTML` without DOMPurify on the insertion path (§7)~~ | **Closed (2026-11-25):** `SinglePostPage.js` runs SSR `sanitizeSsrHtml()` + client `DOMPurify.sanitize()` with YouTube-only iframe hook before passing `sanitizedContent` to `AnnotatableProse.js` |
+| 5 | ~~raw biometric vector transmitted by default unless strict-privacy mode (§9)~~ | **Closed (2026-11-25):** raw vector (`X-Aegis-Biometric-Raw` / `biometricRaw`) is OFF by default and gated behind `NEXT_PUBLIC_SEND_RAW_BIOMETRICS === 'true'` (`aegis-biometrics.ts`, VULN-25) |

@@ -8,7 +8,7 @@ India's premier financial news and market intelligence platform. Engineered for 
 | :--- | :--- |
 | **Production domain** | `treishvaamfinance.com` (sole entry point: `treishfin-seo-worker`) |
 | **Hosting** | Cloudflare Pages (Next.js Edge SSR) + Cloudflare Workers |
-| **Backend** | Spring Boot `finance-api` behind Cloudflare Tunnel, Nginx/ModSecurity, and the AEGIS 9-Layer Zero-Trust filter chain |
+| **Backend** | Spring Boot `finance-api` behind Cloudflare Tunnel, OpenResty Nginx (JA3 Lua), and the AEGIS 9-Layer Zero-Trust filter chain |
 | **License** | Proprietary — see [`LICENSE.md`](LICENSE.md). Redistribution, competing use, and AI/ML training are strictly prohibited. |
 
 ---
@@ -36,17 +36,18 @@ Cross-system contract: `CROSS-SYSTEM-CONTEXT.md` (API endpoints, HMAC headers, W
 
 | Layer | Technology | Version |
 | :--- | :--- | :--- |
-| Framework | Next.js (App Router, Edge Runtime) | 14.2.x |
-| UI Runtime | React / React DOM | 18.3.x |
+| Framework | Next.js (App Router, Edge Runtime) | 14.2.35 |
+| UI Runtime | React / React DOM | 18.3.1 |
 | Language | TypeScript (`app/`) + JavaScript (`src/`) | TS 6.0.x (dev) |
 | Styling | Tailwind CSS + Typography plugin | 3.4.x |
-| Rich Text Editor | Tiptap | 3.23.x |
-| Authentication | keycloak-js (OIDC, PKCE S256) | ^25.0.0 |
-| HTTP Client | Axios | 1.6.7 |
-| RUM & Analytics | Grafana Faro + first-party beacon | Faro 2.0.x |
-| PWA | Serwist | 9.0.2 |
-| Charting | lightweight-charts / recharts | 4.1.3 / 3.8.x |
-| Sanitization | DOMPurify | 3.0.x |
+| Rich Text Editor | Tiptap | 3.23.1 |
+| Authentication | keycloak-js (OIDC, PKCE S256) | 25.0.6 |
+| HTTP Client | Axios | 1.16.0 |
+| Utilities | Lodash | 4.18.1 |
+| RUM & Analytics | Grafana Faro + first-party beacon | Faro 2.6.1 |
+| PWA | Serwist | 9.5.11 |
+| Charting | lightweight-charts / recharts | 4.2.3 / 3.8.1 |
+| Sanitization | DOMPurify | 3.4.2 |
 | Video | hls.js | 1.7.x |
 | Edge Compute | Cloudflare Workers (V8 isolate) | — |
 | Deployment | Cloudflare Pages — Edge SSR | — |
@@ -61,7 +62,7 @@ flowchart TD
     DNS --> W["treishfin-seo-worker<br/>HMAC signing · Threat gate · GEO router · SEO injection"]
     W -->|"HTML + assets"| P["Cloudflare Pages — Next.js 14 Edge SSR"]
     W -->|"/api/** signed proxy"| T["Cloudflare Tunnel"]
-    T --> N["Nginx + ModSecurity WAF"] --> A["AEGIS 9-Layer Filter Chain"] --> API["Spring Boot finance-api"]
+    T --> N["OpenResty Nginx (JA3 Lua)"] --> A["AEGIS 9-Layer Filter Chain"] --> API["Spring Boot finance-api"]
     W -.->|"cron + KV"| KV["TREISHFIN_SEO_CACHE · AEGIS_THREAT_KV"]
 ```
 
@@ -92,12 +93,14 @@ Copy `.env.example` to `.env` for local development:
 | `NEXT_PUBLIC_GOOGLE_ADS_ID` | Google Ads Conversion ID (`AW-XXX`) | Yes |
 | `NEXT_PUBLIC_ADSENSE_CLIENT_ID` | Google AdSense Publisher ID (`ca-pub-XXX`) | Yes |
 | `NEXT_PUBLIC_ENFORCE_STRICT_PRIVACY` | `true` / `false` — conditionally injects `anonymize_ip: true` into GA4 without a rebuild | Yes |
+| `NEXT_PUBLIC_SEND_RAW_BIOMETRICS` | `true` / `false` — opt-in raw biometric vector transmission (`X-Aegis-Biometric-Raw` / `biometricRaw`); default `false`, decoupled from GA4 privacy | No (defaults `false`) |
 | `NEXT_PUBLIC_CHAIRMAN_PORTRAIT_URL` | Dynamic URL for team portrait (asset changes without a git commit or rebuild) | Yes |
 | `NEXT_PUBLIC_FARO_URL` | Grafana Faro RUM collector endpoint (inlined at build time; falls back to backend domain) | Yes |
+| `AEGIS_EDGE_SECRET` | **Server-side Pages env var** (also a Worker secret) consumed by `src/lib/aegis-edge-signer.ts` for 3-part HMAC-SHA-512 SSR/GEO fetches | Yes (Pages server-side) |
 
-**Only the `NEXT_PUBLIC_*` prefix is valid.** `REACT_APP_*` is dead CRA convention and does nothing in this application.
+**Only the `NEXT_PUBLIC_*` prefix is valid for client-exposed variables.** `REACT_APP_*` is dead CRA convention and does nothing in this application (`AEGIS_EDGE_SECRET` is server-side only).
 
-> ✅ **Template gap closed (verified 2026-08-23):** `.env.example` now contains **all 8 variables** including `NEXT_PUBLIC_AUTH_URL` and `NEXT_PUBLIC_FARO_URL` — the earlier warning about them being missing is stale. Fresh clones can bootstrap directly from the template.
+> ✅ **Template baseline (verified 2026-11-25):** `.env.example` contains all **8 client `NEXT_PUBLIC_*` variables** including `NEXT_PUBLIC_AUTH_URL` and `NEXT_PUBLIC_FARO_URL`; `NEXT_PUBLIC_SEND_RAW_BIOMETRICS` defaults to `false` when omitted, and `AEGIS_EDGE_SECRET` is a server-side secret configured in Cloudflare Pages / Worker secrets (never in `.env.example`).
 
 ### Content Security Policy
 
@@ -110,6 +113,7 @@ Set only via `npx wrangler secret put` — never in `wrangler.toml`, never in gi
 | Secret | Purpose |
 | :--- | :--- |
 | `AEGIS_EDGE_SECRET` | HMAC-SHA-512 signing seed — must byte-match the backend secret. Rotation is a coordinated two-sided operation (see `docs/FE-07-DEPLOYMENT.md`) |
+| `AEGIS_OPS_SECRET` | Constant-time HMAC-SHA-256 `X-Aegis-Ops-Token` secret gating `/sys/force-update` and `/sys/purge-cache` (`403` on missing/invalid token) |
 | `BACKEND_API_URL` | Cloudflare Tunnel URL to the Spring Boot backend |
 | `BACKEND_URL` | Fallback alias |
 
@@ -214,13 +218,16 @@ npx wrangler deploy
 ```
 
 ### Full sequence
+> [!CAUTION]
+> **Permanent Git Rule (Trap #14):** NEVER run `git add .` in this repository — `worker/node_modules/.mf/cf.json` has local drift and `worker/.wrangler/state/` is untracked. Always stage explicit source file paths.
+
 ```bash
 # 1. If worker/ changed — deploy Worker first:
 cd worker && npx wrangler deploy && cd ..
 
-# 2. Then push the frontend:
+# 2. Then push the frontend (explicit paths ONLY — never git add .):
 git checkout main
-git add .
+git add <explicit file paths>
 git commit -m "feat: description"
 git push origin main
 ```
@@ -228,11 +235,11 @@ git push origin main
 ### Backend boundary
 Backend deployment is governed by the **Engine A / Engine B** pipeline (GitHub Actions `deploy.yml` triggers `auto_deploy.sh` on the production host via `sudo systemd-run --no-block`). Full procedure: `BE-03-DEPLOYMENT.md`. Frontend contributors must never SSH into backend hosts or touch Docker containers directly. Two absolute rules if you ever operate near the backend host:
 
-1. **Never run `docker compose down`** — it destroys the Docker bridge network, severs SSH, and locks out the server. Always `docker compose stop` / `docker compose up -d --remove-orphans`.
-2. Every backend deployment **must** restart the GitHub Actions runner via `setup_runner_service.sh`, or the daemon silently zombifies and stops triggering pipelines.
+1. **Never run `docker compose down`** — it destroys the Docker bridge network, severs SSH, and locks out the server. Engine B uses `docker compose rm -f` (after `docker rm -f wazuh-agent treishvaam-wazuh-manager`) + tiered `docker compose up -d --no-deps`.
+2. Every backend deployment ends inside `auto_deploy.sh` with **`sudo -n systemctl restart actions.runner.*`**, preventing the TCP half-open runner zombie state (any legacy 0-byte runner helper script is unused; see `BE-03-DEPLOYMENT.md`).
 
 ### Post-deploy verification
-- `GET https://treishvaamfinance.com/sys/force-update` returns 200 (KV sitemap refresh)
+- `GET https://treishvaamfinance.com/sys/force-update` with `-H "X-Aegis-Ops-Token: <AEGIS_OPS_SECRET>"` returns 200 (unauthenticated requests return 403)
 - `/llms.txt` and `/sitemap-dynamic/blog/0.xml` serve correctly
 - A market widget loads live data (proves the HMAC signing chain end-to-end)
 
@@ -243,10 +250,11 @@ Backend deployment is governed by the **Engine A / Engine B** pipeline (GitHub A
 - **Never** push directly to `main`
 - Feature branches: `claude/[feature-name]` → PR → merge
 - `package-lock.json` committed together with `package.json`
+- **NEVER** run `git add .` (Trap #14: `worker/node_modules/.mf/cf.json` & `worker/.wrangler/state/`) — always pass explicit file paths
 
 ```bash
 git checkout -b claude/feature-name
-git add .
+git add <explicit file paths>
 git commit -m "feat: description"
 git push origin claude/feature-name
 ```
@@ -305,7 +313,7 @@ Three independent pipelines — all no-PII by design (IPs are handled at the Edg
 Payload includes session ID (per-tab `crypto.randomUUID()`), URL/path/referrer, device class, browser, OS, screen resolution, and **High-Entropy Client Hints** (`platformVersion` — the only native way to distinguish Windows 11 from the frozen UA string). Analytics failures are silently swallowed — telemetry must never disrupt UX.
 
 ### 3. AEGIS L5-BIE Biometric Telemetry
-`src/components/AegisTelemetry.tsx` passively records **mousemove and keydown** entropy (no scroll listener — verified 2026-08-23) — hashed **client-side** with WebCrypto **SHA-256** (`src/lib/aegis-biometrics.ts:87`) before transmission to `/api/v1/aegis/telemetry` (15 s cadence). **Privacy reality:** the raw vector is **also transmitted by default** (`X-Aegis-Biometric-Raw` header + `biometricRaw` body field) unless `NEXT_PUBLIC_ENFORCE_STRICT_PRIVACY=true`; raw keystrokes/coordinates leave the browser in the default configuration. *(Both facts corrected 2026-08-23 — earlier text claimed SHA3-256 and "raw never leaves".)*
+`src/components/AegisTelemetry.tsx` passively records **mousemove and keydown** entropy (no scroll listener) — hashed **client-side** with WebCrypto **SHA-256** (`src/lib/aegis-biometrics.ts`) before transmission in `X-Aegis-Biometric-Hash` (`POST /api/v1/aegis/telemetry`, 15 s cadence). **Privacy posture (VULN-25):** raw vector transmission (`X-Aegis-Biometric-Raw` header + `biometricRaw` body field) is **OFF by default** and gated behind `NEXT_PUBLIC_SEND_RAW_BIOMETRICS === 'true'` (when `NEXT_PUBLIC_ENFORCE_STRICT_PRIVACY !== 'true'`), decoupled from the GA4 privacy toggle.
 
 ---
 
@@ -324,12 +332,3 @@ Payload includes session ID (per-tab `crypto.randomUUID()`), URL/path/referrer, 
 This software is proprietary. See [`LICENSE.md`](LICENSE.md) for full terms.
 All rights reserved by Amitsagar Kandpal (Treishvaam Group) © 2024–2026.
 The FE-00 … FE-07 documentation suite is proprietary documentation under the same license.
-
----
-
-## Action Items From This Pass
-
-1. **Delete** `src/components/market/# Code Citations.md` (`git rm`) — AI-assistant artifact with "License: unknown" third-party citations that contradicts the proprietary LICENSE.
-2. **Add** `NEXT_PUBLIC_AUTH_URL=` and `NEXT_PUBLIC_FARO_URL=` to `.env.example`.
-3. **Add** `NEXT_PUBLIC_FARO_URL` in Cloudflare Pages environment variables (Production + Preview), then rebuild.
-4. `.roo/` deletion is already reflected — no further action.

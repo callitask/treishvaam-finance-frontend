@@ -176,7 +176,7 @@ function isNeverCacheRequest(req, pathname) {
         if (pathname.startsWith('/dashboard') || pathname.startsWith('/login')) return true;
         if (pathname.startsWith('/api/v1/admin/') || pathname.startsWith('/api/v1/node/') || pathname.startsWith('/api/v1/analytics/') || pathname.startsWith('/api/v1/status') || pathname.startsWith('/api/v1/api-status') || pathname.startsWith('/api/v1/monitoring') || pathname.startsWith('/api/v1/aegis/') || pathname.startsWith('/api/v1/auth/') || pathname.startsWith('/api/v1/users/') || pathname.startsWith('/api/v1/profile/') || pathname.startsWith('/api/v1/preferences/') || pathname.startsWith('/api/v1/video/key/')) return true;
         if (/^\/api\/v1\/posts\/\d+(\/.*)?$/.test(pathname)) return true;
-        if (pathname.startsWith('/api/v1/posts/manage') || pathname.startsWith('/api/v1/posts/all') || pathname.startsWith('/api/v1/posts/drafts')) return true;
+        if (pathname.startsWith('/api/v1/posts/manage') || pathname.startsWith('/api/v1/posts/all') || pathname.startsWith('/api/v1/posts/draft')) return true;
         return false;
     } catch (e) { return false; }
 }
@@ -957,7 +957,7 @@ export default {
 
                 const isPrivateOrAdminApi =
                     url.pathname.startsWith('/api/v1/posts/admin') ||
-                    url.pathname.startsWith('/api/v1/posts/drafts') ||
+                    url.pathname.startsWith('/api/v1/posts/draft') ||
                     url.pathname.startsWith('/api/v1/posts/all') ||
                     url.pathname.startsWith('/api/v1/admin') ||
                     url.pathname.startsWith('/api/v1/users') ||
@@ -1083,7 +1083,7 @@ export default {
                     url.pathname === '/api/v1/posts' ||
                     url.pathname.startsWith('/api/v1/posts?') ||
                     url.pathname.startsWith('/api/v1/posts/url/') ||
-                    (/^\/api\/v1\/posts\/[^/]+$/.test(url.pathname) && !url.pathname.startsWith('/api/v1/posts/admin') && !url.pathname.startsWith('/api/v1/posts/drafts') && !url.pathname.startsWith('/api/v1/posts/all'))
+                    (/^\/api\/v1\/posts\/[^/]+$/.test(url.pathname) && !url.pathname.startsWith('/api/v1/posts/admin') && !url.pathname.startsWith('/api/v1/posts/draft') && !url.pathname.startsWith('/api/v1/posts/all'))
                 );
 
                 const isPublicOtherGet = request.method === 'GET' && !hasAuthHeader && (
@@ -1885,3 +1885,9 @@ async function handleDynamicSitemapFromKV(request, url, env, ctx, backendUrl, cl
 
     return new Response("Sitemap Unavailable", { status: 503 });
 }
+
+// IMMUTABLE CHANGE HISTORY (Batch A — appended, DO NOT DELETE):
+// * - EDITED (Batch A - Posts Draft/Drafts Never-Cache & Private/Public Parity Fix):
+// *   • Changed `pathname.startsWith('/api/v1/posts/drafts')` → `pathname.startsWith('/api/v1/posts/draft')` in `isNeverCacheRequest`.
+// *   • Changed `url.pathname.startsWith('/api/v1/posts/drafts')` → `url.pathname.startsWith('/api/v1/posts/draft')` in `isPrivateOrAdminApi` and `isPublicPostsGet`.
+// *   • Why: Prefix semantics now cover both `/api/v1/posts/draft` and `/api/v1/posts/drafts` while adding the singular `/draft` create route to the never-cache/private sets (backend parity).

@@ -2,7 +2,7 @@
 
 **Project:** `treishvaam-finance-frontend`
 **Classification:** Internal — Engineering Reference
-**Verified against:** `.env` / `.env.example`, `next.config.mjs`, `package.json`, `worker/wrangler.toml`, FIN-01 §7 (deployment pipeline), FIN-03 §2
+**Verified against:** `.env` / `.env.example`, `next.config.mjs`, `package.json`, `worker/wrangler.toml`, `src/lib/aegis-edge-signer.ts`, `src/lib/aegis-biometrics.ts`, `worker/worker.js`, FIN-01 §7, FIN-03 §2 — **re-verified on 2026-11-25** (`dc700092` + Master Spec 09).
 
 ---
 
@@ -24,8 +24,8 @@ flowchart TD
     PREV --> PREVURL["Isolated preview environment"]
     WCH{"worker/worker.js or<br/>worker/wrangler.toml changed?"} -->|Yes| WR["cd worker && npx wrangler deploy<br/>RUN FIRST — before pushing dependent frontend"]
     WCH -->|No| NOWR["Do NOT deploy Worker"]
-    SECRETS["Secrets: npx wrangler secret put<br/>(AEGIS_EDGE_SECRET · BACKEND_API_URL · BACKEND_URL)"]
-    OPS["Emergency: GET /sys/force-update<br/>(KV sitemap refresh)"]
+    SECRETS["Secrets: npx wrangler secret put<br/>(AEGIS_EDGE_SECRET · AEGIS_OPS_SECRET · BACKEND_API_URL · BACKEND_URL)"]
+    OPS["Emergency: GET /sys/force-update<br/>(-H X-Aegis-Ops-Token → KV sitemap refresh)"]
 ```
 
 ## 2. Build Pipeline (Cloudflare Pages)
@@ -62,14 +62,17 @@ Set in **Cloudflare Dashboard → Workers & Pages → treishvaam-finance-fronten
 | `NEXT_PUBLIC_GOOGLE_ADS_ID` | Pages | Ads conversion `AW-XXXXXXXXXX` |
 | `NEXT_PUBLIC_ADSENSE_CLIENT_ID` | Pages | AdSense `ca-pub-*` |
 | `NEXT_PUBLIC_ENFORCE_STRICT_PRIVACY` | Pages + Worker `[vars]` | `true` → GA4 `anonymize_ip` (GDPR/DPDP toggle). Default `false` — **never hardcode the anonymization in code** (FE-04 §11) |
+| `NEXT_PUBLIC_SEND_RAW_BIOMETRICS` | Pages (optional) | `true` → opt-in raw behavioral vector (`X-Aegis-Biometric-Raw` / `biometricRaw`); default `false` (VULN-25, decoupled from GA4 privacy) |
 | `NEXT_PUBLIC_CHAIRMAN_PORTRAIT_URL` | Pages | Swappable portrait asset URL (MinIO/media CDN) — no rebuild needed |
 | `NEXT_PUBLIC_FARO_URL` | Pages (Production + Preview) | Grafana Faro collector endpoint; build-time inlined; falls back to `https://backend.treishvaamgroup.com/faro/collect`. CSP-coupled: any non-`*.treishvaamgroup.com` origin requires a `connect-src` update in `middleware.ts` |
+| `AEGIS_EDGE_SECRET` | Pages (server-side env) | HMAC-SHA-512 signing seed read at runtime by `src/lib/aegis-edge-signer.ts` for all 5 Edge SSR/GEO routes (never prefix `NEXT_PUBLIC_`) |
 
 **Worker secrets** (via `npx wrangler secret put`, never in `wrangler.toml`):
 
 | Secret | Purpose |
 | :--- | :--- |
-| `AEGIS_EDGE_SECRET` | HMAC-SHA-512 signing seed — **must byte-match backend `AEGIS_EDGE_SECRET`** (FE-02 §2) |
+| `AEGIS_EDGE_SECRET` | HMAC-SHA-512 signing seed — **must byte-match backend `AEGIS_EDGE_SECRET` and Pages `AEGIS_EDGE_SECRET`** (FE-02 §2) |
+| `AEGIS_OPS_SECRET` | Constant-time HMAC-SHA-256 `X-Aegis-Ops-Token` secret gating `/sys/force-update` and `/sys/purge-cache` (`403` on missing/invalid) |
 | `BACKEND_API_URL` | Cloudflare Tunnel URL to `finance-api` |
 | `BACKEND_URL` | Fallback alias |
 
@@ -84,6 +87,8 @@ Set in **Cloudflare Dashboard → Workers & Pages → treishvaam-finance-fronten
 
 > [!CAUTION]
 > **Deploy the Worker only when `worker/worker.js` or `worker/wrangler.toml` actually changed — and deploy it FIRST**, then push the frontend changes that depend on it. Never run `npx wrangler deploy` for pure frontend changes: an out-of-order or gratuitous Worker deploy can transiently desynchronize signing/threat KV behavior against the backend contract mid-rollout.
+>
+> **Permanent Git Rule (Trap #14):** **NEVER run `git add .`** in this repository — `worker/node_modules/.mf/cf.json` has local drift and `worker/.wrangler/state/` is untracked. Always stage explicit source file paths (e.g., `git add worker/worker.js docs/...`).
 
 ```bash
 cd worker/
@@ -102,7 +107,7 @@ npx wrangler secret put …    # secrets only; never write secrets into wrangler
 
 | Task | Procedure |
 | :--- | :--- |
-| Emergency KV/sitemap refresh | `GET https://treishvaamfinance.com/sys/force-update` (invokes the hourly cron immediately) |
+| Emergency KV/sitemap refresh | `GET https://treishvaamfinance.com/sys/force-update` with `-H "X-Aegis-Ops-Token: <AEGIS_OPS_SECRET>"` (invokes cron immediately; `403` without valid token) |
 | HTML cache window | Worker caches successful page responses `public, max-age=600` — plan announcements around ≤10 min propagation |
 | GEO/sitemap KV TTLs | 86400 s (GEO) / 90000 s (sitemaps) — cron keeps these warm hourly |
 | Frontend rollback | Cloudflare Pages **instant rollback** to any previous deployment from the dashboard (platform capability); KV/cron state is independent of rollback |
@@ -115,20 +120,21 @@ The frontend tier does **not** participate in the backend's dual-engine system: 
 However, two cross-system rules apply to anyone operating both tiers:
 
 > [!CAUTION]
-> 1. **Never execute `docker compose down` on the production host.** It destroys the Docker bridge network, collapses host routing, severs SSH, and locks out the deployment server. Always use `docker compose stop` / `up -d --remove-orphans`, and run `/scripts/kernel-mount-recovery.sh` if recovery is needed. Full procedure: **`BE-03-DEPLOYMENT.md`**.
-> 2. **Runner daemon zombification:** every backend deployment must restart the Actions runner via `setup_runner_service.sh`. A zombified runner silently stops triggering backend pipelines — which frontend releases that depend on backend contract changes will then block on. Full procedure: `BE-03-DEPLOYMENT.md`.
+> 1. **Never execute `docker compose down` on the production host.** It destroys the Docker bridge network, collapses host routing, severs SSH, and locks out the deployment server. Engine B uses `docker compose rm -f` (after `docker rm -f wazuh-agent treishvaam-wazuh-manager`) + tiered `docker compose up -d --no-deps`. Full procedure: **`BE-03-DEPLOYMENT.md`**.
+> 2. **Runner daemon zombification:** every backend deployment ends inside `auto_deploy.sh` with **`sudo -n systemctl restart actions.runner.*`** to prevent TCP half-open runner zombification (any legacy 0-byte runner helper script is unused; never manually SIGKILL/restart `actions.runner.*` standalone). Full procedure: `BE-03-DEPLOYMENT.md`.
 
 Contract-coupled releases (HMAC inputs, header names, MTD manifest schema, GEO/sitemap backend endpoints) **must** ship Worker + backend changes in the same window, with `CROSS-SYSTEM-CONTEXT.md` updated in the same commit trail.
 
 ## 10. Deployment Checklist
 
 - [ ] `package-lock.json` and `package.json` committed together; `npm ci` succeeds locally
+- [ ] Explicit-path staging only (Trap #14 — **NEVER** run `git add .` in Frontend; keep `worker/node_modules/.mf/cf.json` & `worker/.wrangler/state/` unstaged)
 - [ ] Type-check and lint run **locally** (CI leniency flags mean builds pass where types don't)
 - [ ] No secrets, URLs, or publisher IDs hardcoded; all values via env
 - [ ] Worker changed? → `npx wrangler deploy` **first**, then push
 - [ ] Worker unchanged? → confirm no gratuitous deploy
 - [ ] Backend contract touched? → coordinate window with Engine B operators; update `CROSS-SYSTEM-CONTEXT.md`
-- [ ] Post-deploy: verify `/sys/force-update` returns 200; spot-check `/llms.txt`, a `/category/…` article's injected `<title>`, and `/sitemap-dynamic/blog/0.xml`
+- [ ] Post-deploy: verify `/sys/force-update` with `-H "X-Aegis-Ops-Token: <AEGIS_OPS_SECRET>"` returns 200 (and 403 unauthenticated); spot-check `/llms.txt`, a `/category/…` article's injected `<title>`, and `/sitemap-dynamic/blog/0.xml`
 - [ ] Verify signed API path end-to-end (any market widget loading live data proves the HMAC chain)
 
 ## 11. Known Issues Affecting Deployment

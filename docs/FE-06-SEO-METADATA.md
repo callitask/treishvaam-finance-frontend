@@ -2,7 +2,7 @@
 
 **Project:** `treishvaam-finance-frontend`
 **Classification:** Internal — Engineering Reference
-**Verified against:** `app/terms|vision/page.tsx` metadata exports, `app/category/.../page.tsx` (per FIN-02), `worker/worker.js` SEO intelligence (per FIN-03), `src/utils/schemaGenerator.js`, GEO route handlers, `public/sitemap*.xml`, `robots.txt` — **and re-verified against the repository on 2026-08-23** (corrections: `schemaGenerator.js` is dead code; no Article JSON-LD in `generateMetadata`; cron warms all sitemaps; search endpoint path).
+**Verified against:** `app/terms|vision/page.tsx` metadata exports, `app/layout.tsx`, `app/category/.../page.tsx`, `app/market/[ticker]/page.tsx`, `worker/worker.js` SEO/GEO intelligence, `src/utils/schemaGenerator.js`, `src/lib/aegis-edge-signer.ts`, GEO route handlers, `public/sitemap*.xml`, `robots.txt` — **re-verified against live repository on 2026-11-25** (`schemaGenerator.js` `getStaticFounderAndConglomerateGraph()` actively imported in `app/layout.tsx`; `buildAegisSsrHeaders()` unified across all 5 SSR/GEO routes; Phase 13.7 Non-Destructive Entity Merge Shield live).
 
 ---
 
@@ -53,7 +53,7 @@ export const metadata = {
 };
 ```
 
-**Dynamic route** `/category/[categorySlug]/[postSlug]/[id]` uses `generateMetadata({ params })`: Edge-side post fetch (**includes `X-Tenant-ID: finance`** — verified at `page.tsx:119`; the only SSR fetch that does), then unique title/description/keywords/OG image/twitter card, alternates, and the exact production canonical. **⚠ Corrected 2026-08-23: `generateMetadata` emits metadata only — no Article JSON-LD** (`page.tsx:144-164` returns title/description/keywords/alternates/openGraph/twitter). Article structured data reaches crawlers via the **Worker's Edge injection** (§3) and the preloaded state — not from the Next.js metadata layer. `/market/[ticker]`'s `generateMetadata` fetch sends no custom headers.
+**Dynamic routes** `/category/[categorySlug]/[postSlug]/[id]` (`app/category/.../page.tsx`) and `/market/[ticker]` (`app/market/[ticker]/page.tsx`) both use `generateMetadata({ params })` with **`buildAegisSsrHeaders()`** from `src/lib/aegis-edge-signer.ts`, sending **`X-Tenant-ID: finance` + 3-part HMAC-SHA-512** (`OP-18 CLOSED`). The `/category/` page emits title, description, keywords, alternates canonical, OpenGraph, and Twitter card metadata (`generateMetadata` emits no Article JSON-LD; Article structured data reaches crawlers via the Worker's `__PRELOADED_STATE__` injection in §3). The `/market/[ticker]` route safely awaits `params`, wraps `decodeURIComponent()` in `try/catch`, and fetches `/api/v1/market/quote/{ticker}` with `cache: 'no-store'`.
 
 **Migration rule:** `react-helmet-async` metadata in legacy `src/pages/*` caused Edge SSR crashes (`TypeError: Cannot read properties of undefined (reading 'add')`); all pages migrate to App Router metadata exports — wrappers that had `"use client"` cannot export metadata and must be restructured (see `/privacy` vs `/terms`).
 
@@ -63,8 +63,8 @@ export const metadata = {
 | :--- | :--- |
 | `/`, `/home` | WebSite JSON-LD + GEO discovery links (`<link rel="alternate" type="text/markdown" href="/llms.txt">`, `<link rel="alternate" type="application/json+ld" href="/ontology.json">`) |
 | `/about`, `/vision` | Static title/description meta + GEO links |
-| `/category/…/:id` | Backend post fetch → `<title>`, `meta[description]`, `window.__PRELOADED_STATE__` (sanitized), GEO links |
-| `/market/:ticker` | Backend market fetch → ticker title + `__PRELOADED_STATE__`, GEO links |
+| `/category/…/:id` | Validates `articleId` (`/^[A-Za-z0-9_-]{1,80}$/`), backend post fetch → `<title>`, `meta[description]`, **CSP-nonced** `<script nonce="...">window.__PRELOADED_STATE__ = ...</script>` (sanitized via `safeStringify()`), GEO links |
+| `/market/:ticker` | `.slice()` + `decodeURIComponent` (`400` on malformed) + `/^[A-Za-z0-9^.=_-]{1,24}$/` (`400`), backend market fetch → ticker title + **CSP-nonced** `__PRELOADED_STATE__`, GEO links |
 
 Guards: entire block wrapped in `if (!isRscRequest)` (RSC stream corruption fix — immutable); SPA fallback overrides 404→200 for known routes (prevents SPA 404 SEO penalties); HTML cached `public, max-age=600`; 5xx serves stale CDN cache. The app's root layout additionally emits GEO discovery tags and a `<semantic-chunk data-aegis-geo="active">` wrapper.
 
@@ -72,24 +72,27 @@ Guards: entire block wrapped in `if (!isRscRequest)` (RSC stream corruption fix 
 
 | Schema | Emitter | Where |
 | :--- | :--- | :--- |
-| `WebSite` | Worker injection (`worker.js:481`) | `/`, `/home` |
-| Site-wide `Organization` / `WebSite` graph | **inline `enterpriseGraphSchema` in `app/layout.tsx:141-278`** (*corrected 2026-08-23 — this, not schemaGenerator, is the live emitter*) | Every page |
+| `WebSite` | Worker injection (`worker.js:1385`) | `/`, `/home` |
+| Site-wide Founder (`#treishvaam`) + Conglomerate (`#organization`) JSON-LD `@graph` | **`getStaticFounderAndConglomerateGraph()` in `src/utils/schemaGenerator.js:198-370`**, actively imported and rendered with `nonce={nonce}` by **`app/layout.tsx:92,153-159`** *(actively wired in root layout — verified 2026-11-25)* | Every page |
 | Article structured data (title/description/OG) | Worker Edge injection from the post payload (`__PRELOADED_STATE__`) | Post pages |
-| ~~`Article` JSON-LD via `generateMetadata`~~ | **Does not exist** (*corrected 2026-08-23*) | — |
-| ~~`BreadcrumbList` / `WebPage` / `Organization` via `schemaGenerator.js`~~ | **Dead code** — `src/utils/schemaGenerator.js` implements these schemas (+ Dataset/ClaimReview) but is **imported nowhere** (*verified 2026-08-23*) | — |
-| Ontology graph (JSON-LD) | `GET /ontology.json` (backend `/api/public/geo/ontology.json`, KV-cached) | LLM consumption |
+| `BreadcrumbList` / `NewsArticle` / `BlogPosting` / `Dataset` / `ClaimReview` helpers | Exported by `src/utils/schemaGenerator.js` (`generatePostSchema`, `generateDatasetSchema`, `generateClaimReviewSchema`) — available helpers, not called in `generateMetadata()` | Optional / utility |
+| Ontology graph (JSON-LD `@graph`) | `GET /ontology.json` (Worker KV + Phase 13.7 `mergeOntologyJson` / `app/ontology.json/route.ts` `buildAegisSsrHeaders()` + backend `/api/public/geo/ontology.json`) | LLM consumption |
 
 Validation guidance: run structured-data validators against the **Worker-served HTML** (not raw React output), since injection happens at the Edge.
 
 ## 5. GEO — Generative Engine Optimization (LLM Discovery)
 
-| Asset | Route / Source | Content-Type | Cache |
+| Asset | Route / Source | Content-Type | Cache & Merge |
 | :--- | :--- | :--- | :--- |
-| `llms.txt` | Worker KV → Next handler → backend `/api/public/geo/llms.txt` | `text/plain` | CDN → KV `geo:finance:*` (TTL 86400) → backend |
-| `ai-feed.md` | Same chain | `text/markdown` | Same |
-| `ontology.json` | Same chain | `application/json` | Same |
+| `llms.txt` | Worker KV → Next `buildAegisSsrHeaders()` → backend `/api/public/geo/llms.txt` → static 200 fallback | `text/plain` | CDN → KV `geo:finance:*` (TTL 86400) + `ensureCanonicalText()` |
+| `ai-feed.md` | Same chain | `text/markdown` | Same (`ensureCanonicalText()`) |
+| `ontology.json` | Same chain (backend `/api/public/geo/ontology.json`) | `application/ld+json` | Same (`mergeOntologyJson()`) |
 
-Behavior: AI bots in `aiBotsOnly` requesting **any** HTML GET are aggressively intercepted and served `/ai-feed.md` from KV — they never execute React. All AI-bot responses carry `X-GEO-Bot-Detected: true`. Cache headers: `public, s-maxage=86400, max-age=3600`.
+**Live GEO Architecture (verified 2026-11-25):**
+- **DB-driven Entity Graph:** `corporate_entity_graph` table (Liquibase V51) managed via `CorporateEntityAdminController` (`/api/v1/admin/geo/**`), sanitized by backend **`GeoPromptSanitizer`** (OWASP LLM01:2026 prompt-injection defense).
+- **Automated Cache Eviction:** `GeoOptimizationService.evictGeoCache()` calls Worker `/sys/purge-cache` / `/sys/force-update` authenticated with **`X-Aegis-Ops-Token`** (`AEGIS_OPS_SECRET`).
+- **Phase 13.7 Non-Destructive Entity Merge Shield:** `mergeOntologyJson()` and `ensureCanonicalText()` in `worker/worker.js` (and `app/ontology.json`, `app/llms.txt`, `app/ai-feed.md`) preserve dynamic DB nodes while guaranteeing canonical `#treishvaam` + `#organization` + `#finance` entities are never dropped, with embedded `200 OK` static fallbacks (`STATIC_FOUNDER_AND_CONGLOMERATE_GRAPH`, `STATIC_LLMS_TXT`, `STATIC_AI_FEED_MD`) when backend origin is unreachable.
+- **Crawler Routing:** AI bots in `aiBotsOnly` requesting any HTML GET are served `/ai-feed.md` directly from KV (with `X-GEO-Bot-Detected: true`), skipping React entirely. Cache headers: `public, s-maxage=86400, max-age=3600`.
 
 ## 6. Sitemaps & robots.txt
 
@@ -115,5 +118,5 @@ Behavior: AI bots in `aiBotsOnly` requesting **any** HTML GET are aggressively i
 1. **Auth is bot-blind:** `AuthContext` skips Keycloak init entirely for Googlebot/Lighthouse/headless clients — Keycloak must never gate crawler HTML (verified bot keyword list in FE-04).
 2. **Verified crawlers bypass AEGIS threat evaluation** at the Worker — indexability is never collateral damage of threat gating.
 3. **RSC requests never receive SEO injection** — the `isRscRequest` guard is immutable.
-4. **Emergency refresh:** `GET /sys/force-update` re-runs the sitemap cron immediately.
+4. **Emergency refresh:** `GET /sys/force-update` with `-H "X-Aegis-Ops-Token: <AEGIS_OPS_SECRET>"` re-runs the sitemap cron immediately (`403` without valid ops token).
 5. **Canonical apex:** `/home` 301 → `/` (middleware) — never create duplicate-content entry points.

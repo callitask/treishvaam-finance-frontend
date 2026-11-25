@@ -2,7 +2,7 @@
 
 **Project:** `treishvaam-finance-frontend`
 **Classification:** Internal — Engineering Reference
-**Verified against:** `src/components/**` (Parts 3–5 excerpts), `src/pages/**`, FIN-02 (verified 2026-05-29), Tailwind class usage analysis across all provided components — **and re-verified against the full file tree on 2026-08-23** (every named component file confirmed present; count corrected; `ThirdPartyScripts` live-chrome claim corrected).
+**Verified against:** `src/components/**` (Parts 3–5 excerpts), `src/pages/**`, FIN-02 (verified 2026-05-29), Tailwind class usage analysis across all provided components — re-verified on 2026-08-23, **and synchronized on 2026-11-25** against live component files (`dc700092` `main`).
 
 ---
 
@@ -102,13 +102,13 @@ Card invariants: post link pattern `/category/{categorySlug}/{userFriendlySlug}/
 `NewsCard` (+ dedicated CSS) with editorial rhythm variants (`impact`, `market-snap`, `ranked`, `opinion`, `standard`) — desktop and mobile (`NewsTabMobile`) share the same variant decision logic; `NewsIntelligenceWidget`.
 
 ### 3.6 BlogEditor (`src/components/BlogEditor/`)
-Tiptap v3 CMS: `EditorForm`, `MetaPanel` (SEO title/desc/keywords), `SeoPanel` (slug, URL article ID, canonical), `CategoryPanel`, `CoverImagePanel` + `ImageCropUploader` (crop → compress → `/api/v1/files/upload`), `ThumbnailPanel` + `StoryThumbnailManager` + `DraggableThumbnail` (react-dnd), `PublishPanel` (publish/schedule, transmits `version` for optimistic locking), `TagsInput`, `PlacementPanel`, `LayoutPanel`, `VideoPanel`/`VideoExtension`, modals (`AddFromPostModal`, `CropModal` via react-image-crop, `LockChoiceModal`).
+Tiptap v3 CMS (`BlogEditorPage.js` — initial category/post load auth-gated on `!authLoading && isAuthenticated`; upload preview URLs fixed to `${API_URL}/api/v1/uploads/...` resolving **OP-19**, while `.replace(/\/api\/(v1\/)?uploads\//, '')` stays compatible with legacy `/api/uploads/`): `EditorForm`, `MetaPanel` (SEO title/desc/keywords), `SeoPanel` (slug, URL article ID, canonical), `CategoryPanel`, `CoverImagePanel` + `ImageCropUploader` (crop → compress → `/api/v1/files/upload`), `ThumbnailPanel` + `StoryThumbnailManager` + `DraggableThumbnail` (react-dnd), `PublishPanel` (publish/schedule, transmits `version` for optimistic locking), `TagsInput`, `PlacementPanel`, `LayoutPanel`, `VideoPanel`/`VideoExtension`, modals (`AddFromPostModal`, `CropModal` via react-image-crop, `LockChoiceModal`).
 
-### 3.7 Manage Posts
-`PostTable` (sort, paginate; Edit/Delete/Duplicate/Share) · `PostFilterBar` · `PostStatsRibbon` · `PaginationControls` — Cloudflare-Radar aesthetic (`slate-*`, `text-[11px]`, high-density).
+### 3.7 Manage Posts & Admin Dashboards
+`PostTable` (sort, paginate; Edit/Delete/Duplicate/Share) · `PostFilterBar` · `PostStatsRibbon` · `PaginationControls` — Cloudflare-Radar aesthetic (`slate-*`, `text-[11px]`, high-density). Data fetching across `useManagePosts.js`, `AudiencePage.js`, `ApiStatusPanel.js`, and `BlogEditorPage.js` is auth-gated (`if (authLoading || !isAuthenticated) return;`) so admin/status/analytics calls only fire after Keycloak token binding, with defensive array unwrapping (`extractArray` / `Array.isArray`).
 
 ### 3.8 Security, Telemetry & Media
-`AegisTelemetry`, `WebVitalsTracker`, `PrivateRoute`, `ThirdPartyScripts` (interaction-deferred), `AuthImage`/`ResponsiveAuthImage` (MinIO presigned-URL media — never direct MinIO exposure), `SmartMediaRenderer` (video regex `\.(mp4|m3u8|webm)$` + `/raw/|/hls/` detection; hydration `mounted` shield; 360p lock in cover contexts; React-state opacity fade — no vanilla DOM classList mutation), `EnterpriseVideoPlayer` (HLS), `AdSenseWidget`, `SearchAutocomplete`, `AudioPlayer`, `DevelopmentNotice`, `PasswordPromptModal`, `MarketMap`, `NewsHighlights`.
+`AegisTelemetry`, `WebVitalsTracker`, `PrivateRoute`, `ThirdPartyScripts` (dead CRA-entry only — live GA4 runs in `app/layout.tsx`), `AuthImage`/`ResponsiveAuthImage` (MinIO presigned-URL media — never direct MinIO exposure), `SmartMediaRenderer` (video regex `\.(mp4|m3u8|webm)$` + `/raw/|/hls/` detection; hydration `mounted` shield; 360p lock in cover contexts; React-state opacity fade — no vanilla DOM classList mutation), `EnterpriseVideoPlayer` (HLS), `AdSenseWidget` (env-driven via `NEXT_PUBLIC_ADSENSE_CLIENT_ID`; renders `null` when unset — VULN-27), `SearchAutocomplete`, `AudioPlayer`, `DevelopmentNotice`, `PasswordPromptModal`, `MarketMap`, `NewsHighlights`.
 
 ## 4. Responsive Strategy
 

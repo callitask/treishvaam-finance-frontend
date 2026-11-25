@@ -2,7 +2,7 @@
 
 **Project:** `treishvaam-finance-frontend`
 **Classification:** Internal — Engineering Reference
-**Verified against:** `next.config.mjs`, `middleware.ts`, `package.json` / `package-lock.json`, `app/layout.tsx` structure, `src/sw.ts`, FIN-01 (verified 2026-05-29) — **and re-verified directly against the full repository on 2026-08-23** (corrections: component count, GA4 loading path, root-wrangler open item, SW strategy table, hydration-invariant wording).
+**Verified against:** `next.config.mjs`, `middleware.ts`, `package.json` / `package-lock.json`, `app/layout.tsx` structure, `src/sw.ts`, FIN-01 (verified 2026-05-29) — re-verified on 2026-08-23, **and synchronized on 2026-11-25** against live `treishvaam-finance-frontend` (`dc700092` `main`).
 
 ---
 
@@ -16,17 +16,17 @@ The frontend is a **thin-server / thick-client hybrid** built on Next.js 14 App 
 
 ## 2. Runtime & Dependency Stack (Verified)
 
-| Component | Version | Role |
+| Component | Version (resolved) | Role |
 | :--- | :--- | :--- |
-| Next.js | ^14.2.35 | App Router, Edge SSR, middleware |
-| React / React DOM | ^18.3.1 | UI runtime |
-| keycloak-js | ^25.0.0 | OIDC client (upgraded from ^23.0.0 for Keycloak 25 nonce compatibility — see FE-04) |
-| @tiptap/* | ^3.23.1 | Rich-text editor (replaced SunEditor) |
-| @grafana/faro-web-sdk / -tracing | ^2.0.2 | RUM + distributed tracing |
-| @serwist/next + serwist | ^9.0.2 | PWA service worker |
-| @fontsource-variable/inter | ^5.1.0 | Self-hosted variable font |
-| lightweight-charts / recharts | ^4.1.3 / ^3.8.1 | Financial charting |
-| axios / dompurify / hls.js | ^1.6.7 / ^3.0.8 / ^1.7.0 | HTTP, sanitization, HLS video |
+| Next.js | 14.2.35 (`^14.2.35`) | App Router, Edge SSR, middleware |
+| React / React DOM | 18.3.1 (`^18.3.1`) | UI runtime |
+| keycloak-js | 25.0.6 (`^25.0.0`) | OIDC client (upgraded from ^23.0.0 for Keycloak 25/26 nonce compatibility — see FE-04) |
+| @tiptap/* | 3.23.1 (`^3.23.1`) | Rich-text editor (replaced SunEditor) |
+| @grafana/faro-web-sdk / -tracing | 2.6.1 (`^2.0.2`) | RUM + distributed tracing |
+| @serwist/next + serwist | 9.5.11 (`^9.0.2`) | PWA service worker |
+| @fontsource-variable/inter | 5.2.8 (`^5.1.0`) | Self-hosted variable font |
+| lightweight-charts / recharts | 4.2.3 / 3.8.1 (`^4.1.3` / `^3.8.1`) | Financial charting |
+| axios / dompurify / lodash / hls.js | 1.16.0 / 3.4.2 / 4.18.1 / 1.7.0 | HTTP, sanitization, utilities, HLS video |
 | tailwindcss (+ @tailwindcss/typography) | ^3.4.1 / ^0.5.19 | Styling |
 | react-dnd, react-image-crop, react-slick, html2canvas | — | Editor & media UX |
 | typescript (dev) | 6.0.3 | Type checking (build errors intentionally deferred — see §9) |
@@ -47,12 +47,12 @@ flowchart TD
         DNS["Cloudflare DNS + DDoS Shield"]
         WORKER["treishfin-seo-worker<br/>HMAC signing · Threat gate · GEO router · SEO injection"]
         PAGES["Cloudflare Pages — Next.js 14 Edge SSR"]
-        MW["middleware.ts — CSP nonce + COOP"]
+        MW["middleware.ts — CSP nonce + COOP + CVE gates"]
         KV["KV: TREISHFIN_SEO_CACHE<br/>KV: AEGIS_THREAT_KV"]
     end
 
     subgraph ORIGIN["Origin Tier — Cloudflare Tunnel"]
-        NGINX["Nginx + ModSecurity WAF"]
+        NGINX["OpenResty Nginx (JA3 Lua)"]
         AEGIS["AEGIS 9-Layer Filter Chain<br/>AegisEdgeValidationFilter first"]
         API["Spring Boot finance-api"]
         KC["Keycloak — realm treishvaam"]
@@ -91,8 +91,8 @@ Supporting mechanisms:
 
 | Boundary | Execution | Examples |
 | :--- | :--- | :--- |
-| **Server (Edge)** | RSC on Cloudflare Pages | `app/layout.tsx` (reads `x-nonce` via `headers()`), `terms/vision/about` wrappers (`export const metadata`), `app/category/...` (`generateMetadata()` with Edge fetch incl. `X-Tenant-ID: finance`), GEO route handlers |
-| **Middleware (Edge)** | Pre-render | `middleware.ts`: nonce generation, CSP header, `/home`→`/` 301 |
+| **Server (Edge)** | RSC on Cloudflare Pages | `app/layout.tsx` (reads `x-nonce` via `headers()`), `terms/vision/about` wrappers (`export const metadata`), `app/category/...` & `app/market/[ticker]` (`generateMetadata()` using `buildAegisSsrHeaders()` with `X-Tenant-ID: finance` + 3-part HMAC), GEO route handlers |
+| **Middleware (Edge)** | Pre-render | `middleware.ts`: CVE-2025-29927/55182 403 gates, `x-middleware-prefetch` strip, nonce generation, CSP header, `/home`→`/` 301 |
 | **Client** | Hydrated React | Everything under `src/` (`"use client"`), providers, dashboard, editor, market widgets |
 
 **Hydration safety invariants (non-negotiable):**
@@ -105,10 +105,12 @@ Supporting mechanisms:
 
 `middleware.ts` (Edge-safe — uses `btoa(crypto.randomUUID())`, **never `Buffer`**):
 
+- **CVE-2025-29927 & CVE-2025-55182 zero-trust gate:** immediately rejects any request carrying `x-middleware-subrequest` (middleware bypass) or `next-action` (React2Shell Server Action RCE probe) with HTTP `403 Forbidden`.
+- **Prefetch cache-poisoning defense:** strips external `x-middleware-prefetch` headers when `next-router-prefetch` is absent.
 - Generates a per-request CSP nonce; forwards it to `layout.tsx` via the `x-nonce` request header; embeds it in `Content-Security-Policy`.
 - `'unsafe-inline'` and `'unsafe-eval'` are **prohibited** in `script-src`/`style-src` — nonce + `'strict-dynamic'` only.
 - `silent-check-sso.html` is matcher-exempt (static Keycloak iframe cannot receive the dynamic nonce).
-- Cross-origin policy: `Cross-Origin-Opener-Policy: same-origin-allow-popups` (Keycloak silent-SSO `postMessage` requirement); CORP deleted at middleware level, set to `same-site` globally in `next.config.mjs` `headers()`.
+- Cross-origin policy: `Cross-Origin-Opener-Policy: same-origin-allow-popups` (Keycloak silent-SSO `postMessage` requirement) and `X-Permitted-Cross-Domain-Policies: none`. **`Cross-Origin-Resource-Policy` was removed** from `next.config.mjs` `headers()` (VULN-27) and is explicitly deleted in both `middleware.ts` and `worker/worker.js` so all three layers align. *(Note: `public/_headers` on disk still contains legacy `COOP: same-origin` / `CORP: same-site`; see FE-02 §11 and FE-04 §8.)*
 
 ## 7. Asset Pipelines
 
@@ -126,10 +128,12 @@ Self-hosted `@fontsource-variable/inter`, imported in `layout.tsx` with a mandat
 
 | Resource | Strategy |
 | :--- | :--- |
-| API responses | `NetworkFirst` (freshness) — *auth/login/dashboard/admin routes are excluded with `NetworkOnly`-style pass-through (`sw.ts:48-103`), added to the table 2026-08-23* |
-| GEO payloads (`/llms.txt`, `/ai-feed.md`, `/ontology.json`) | `NetworkFirst` |
-| Static assets | `CacheFirst` (offline reliability) |
-| HTML pages | `StaleWhileRevalidate` via Serwist `defaultCache` (not an explicit handler) |
+| Media streams & uploads (`/api/v1/uploads`, `/api/v1/video`, `/uploads`, `.(m3u8\|ts\|mp4\|webm\|mov)`) | `NetworkOnly` (bypasses Cache API so HTTP 206 Partial Content and HLS streaming work cleanly) |
+| Auth, dashboard & session-scoped APIs (`/login`, `/auth`, `/dashboard`, `silent-check-sso.html`, `/api/v1/auth`, `/api/v1/admin`, `/api/v1/posts/admin`, `/api/v1/posts/draft`, `/api/v1/analytics`, `/api/v1/status`, `/api/v1/user-preferences`, `/api/v1/files`) | `NetworkOnly` (`sameOrigin` guard; never cached) |
+| Public blog posts & market APIs (`/api/v1/posts/` GET excluding `/posts/admin` and `/posts/draft`; `/api/v1/market/`) | `NetworkFirst` (`sameOrigin` guard — `blog-posts-cache` 24 h / `market-data-cache` 5 m) |
+| GEO payloads (`/llms.txt`, `/ai-feed.md`, `/ontology.json`) | `NetworkFirst` (`sameOrigin` guard, 24 h) |
+| Static image assets (`png\|jpg\|jpeg\|webp\|gif\|svg\|ico`) | `CacheFirst` (`sameOrigin` guard, 30 d) |
+| Remaining same-origin routes (`...defaultCache.map(...)`) | Serwist `defaultCache` wrapped in a strict `sameOrigin` (`url.origin === self.location.origin`) guard — cross-origin requests (e.g., external news images) load natively without SW interception or CSP `connect-src` errors |
 
 Build constraints: line 1 must be `/// <reference lib="webworker" />`; handlers must be **instantiated classes** (`new NetworkFirst()`), never string handlers — strings cause fatal `RouteHandler` type errors.
 
