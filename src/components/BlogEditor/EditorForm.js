@@ -56,6 +56,10 @@
  * - DO-NOT-DELETE RULE (ABSOLUTE):
  * This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions.
  * It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
+ *
+ * - EDITED (Batch 4 - Upload Response Parsing & /api/v1/uploads/ Normalization):
+ * • Imported `API_URL` from `../../apiConfig` and defensively extracted uploaded paths across `FileController` shapes (`result[0].url`, `result[0].urls.large`, string, `url`, `fileUrl`, `path`, `baseFilename`).
+ * • Replaced dead file-download URL construction with `${API_URL}/api/v1/uploads/...` normalization (appending `.webp` only when no extension exists).
  */
 
 import React, { useEffect, useMemo, useState, useRef, useCallback } from 'react';
@@ -69,7 +73,7 @@ import { TextStyle } from '@tiptap/extension-text-style';
 import Color from '@tiptap/extension-color';
 import TextAlign from '@tiptap/extension-text-align';
 import { VideoExtension } from './VideoExtension';
-import { uploadFile } from '../../apiConfig';
+import { uploadFile, API_URL } from '../../apiConfig';
 
 // ═══════════════════════════════════════════════════════════════
 // TOOLBAR COMPONENT
@@ -157,6 +161,7 @@ const EditorForm = ({ content, setContent, editorRef, handleAutoSave, onImageUpl
     const [isDragging, setIsDragging] = useState(false);
     const fileInputRef = useRef(null);
     const videoInputRef = useRef(null);
+    const activeEditorRef = useRef(null);
 
     useEffect(() => {
         setIsMounted(true);
@@ -195,7 +200,7 @@ const EditorForm = ({ content, setContent, editorRef, handleAutoSave, onImageUpl
     ], []);
 
     const handleImageFile = useCallback(async (file, editorInstance) => {
-        const activeEditor = editorInstance || editor;
+        const activeEditor = editorInstance || activeEditorRef.current || editor;
         if (!activeEditor) return;
 
         const formData = new FormData();
@@ -203,14 +208,37 @@ const EditorForm = ({ content, setContent, editorRef, handleAutoSave, onImageUpl
 
         try {
             const response = await uploadFile(formData);
-            const imageUrl = response.data;
+            const data = response?.data;
+            const firstResult = Array.isArray(data?.result) ? data.result[0] : null;
+            const rawCandidate =
+                typeof data === 'string'
+                    ? data
+                    : (firstResult?.url ||
+                        firstResult?.urls?.large ||
+                        data?.url ||
+                        data?.fileUrl ||
+                        data?.path ||
+                        data?.baseFilename ||
+                        '');
+            const rawUrl = typeof rawCandidate === 'string' ? rawCandidate.trim() : '';
 
-            if (imageUrl) {
-                const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://backend.treishvaamgroup.com';
-                const fullUrl = imageUrl.startsWith('http')
-                    ? imageUrl
-                    : `${apiUrl}/api/v1/files/download/${imageUrl}`;
+            if (rawUrl && !rawUrl.includes('[object Object]')) {
+                let fullUrl;
+                if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+                    fullUrl = rawUrl;
+                } else if (rawUrl.startsWith('/api/v1/uploads/')) {
+                    fullUrl = `${API_URL}${rawUrl}`;
+                } else if (rawUrl.startsWith('/uploads/')) {
+                    fullUrl = `${API_URL}/api/v1${rawUrl}`;
+                } else if (rawUrl.startsWith('uploads/')) {
+                    fullUrl = `${API_URL}/api/v1/${rawUrl}`;
+                } else {
+                    const resolvedFile = /\.[a-z0-9]{2,5}(\?.*)?$/i.test(rawUrl) ? rawUrl : `${rawUrl}.webp`;
+                    fullUrl = `${API_URL}/api/v1/uploads/${resolvedFile}`;
+                }
                 activeEditor.chain().focus().setImage({ src: fullUrl }).run();
+            } else {
+                throw new Error('Upload response did not contain a valid image URL');
             }
         } catch (err) {
             console.error('[EditorForm] Image upload failed:', err);
@@ -288,6 +316,7 @@ const EditorForm = ({ content, setContent, editorRef, handleAutoSave, onImageUpl
     }, [content]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
+        activeEditorRef.current = editor || null;
         if (editor && editorRef) {
             editorRef.current = editor;
             if (typeof onLoad === 'function') onLoad();

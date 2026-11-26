@@ -88,6 +88,9 @@
  *   1. Added `pathname.startsWith('/api/v1/posts/admin')` to `isNeverCacheRequest`.
  *   2. Bounded private API proxy fetches (`isNeverCacheRequest` and `hasAuthHeader || isPrivateOrAdminApi`) with `AbortSignal.timeout(90000)` and structured JSON `504`/`502` responses (`private, no-store`).
  *   3. Isolated `/dashboard*`, `/login*`, and authenticated HTML/SPA responses via `isNeverCacheHtml`: skipped `caches.default.put` and stale-cache fallback, and stamped `Cache-Control: private, no-store, no-cache, must-revalidate` + `Pragma: no-cache` on returned responses. All public SEO/GEO/L0/L1/L2 caching and Phase 0/3.5 security gates untouched.
+ * - EDITED (Batch 4 - /sw.js Edge Cache Bypass & /api/v1/posts/url/ Cold-Miss / Empty-JSON Cache Guard):
+ *   1. Excluded `/sw.js` and `/sw.js.map` from `isStaticAssetPath()` before the `.js$` regex, Crawler Jail GET/HEAD, `AEGIS_THREAT_KV`, and `caches.default`, serving them fresh (`cf: { cacheTtl: 0, cacheEverything: false }`) with `Cache-Control: no-cache, no-store, must-revalidate` and `Pragma: no-cache`.
+ *   2. Raised `/api/v1/posts/url/` cold-miss & SWR/SSR origin fetch timeout to `6000` ms and added `isValidSinglePostPayload()` (`id || title`) validation on both `caches.default` and `TREISHFIN_SEO_CACHE` KV reads/writes (public API proxy + `/category/` SSR `api:finance:post:{id}`) so empty `{}` or `{"content":[]}` responses are never cached or treated as cache hits.
  */
 
 // =================================================================================
@@ -114,10 +117,24 @@ let mtdMemoryCache = { data: null, expiresAt: 0 };
 const ipThreatMemoryCache = new Map(); // ip -> { data, expiresAt }, max 2000 entries, 5-min TTL
 const lastKvWriteAt = new Map(); // key -> timestamp (isolate-memory throttle)
 
+function isServiceWorkerAsset(pathname) {
+    return pathname === '/sw.js' || pathname === '/sw.js.map';
+}
+
+function isValidSinglePostPayload(rawOrObj) {
+    try {
+        const obj = typeof rawOrObj === 'string' ? JSON.parse(rawOrObj) : rawOrObj;
+        return Boolean(obj && typeof obj === 'object' && !Array.isArray(obj) && (obj.id || obj.title));
+    } catch (e) {
+        return false;
+    }
+}
+
 function isStaticAssetPath(pathname) {
+    if (pathname === '/sw.js' || pathname === '/sw.js.map') return false;
     return pathname.startsWith('/_next/') || pathname.startsWith('/static/')
         || /\.(js|css|png|jpg|jpeg|webp|svg|ico|woff2|woff)$/i.test(pathname)
-        || pathname === '/sw.js' || pathname === '/manifest.json' || pathname.startsWith('/_next/static');
+        || pathname === '/manifest.json' || pathname.startsWith('/_next/static');
 }
 
 function isCacheableGet(pathname) {
@@ -174,6 +191,7 @@ function isPublicSeoRoute(pathname) {
 }
 function isNeverCacheRequest(req, pathname) {
     try {
+        if (isServiceWorkerAsset(pathname)) return true;
         if (req.headers.has('Authorization') || req.headers.has('X-Aegis-Zkp-Proof') || req.headers.has('X-AEGIS-ZKP-Proof')
             || req.headers.has('X-Internal-Secret') || req.headers.has('X-AEGIS-ZKP') || req.headers.has('X-Aegis-Zkp')) return true;
         if (req.method !== 'GET' && req.method !== 'HEAD' && !(req.method === 'POST' && pathname === '/api/v1/market/quotes/batch')) return true;
@@ -705,15 +723,15 @@ export default {
                 || p.startsWith('/api/v1/auth');
             const isMutating = (m === 'POST' || m === 'PUT' || m === 'DELETE');
             const isPublicRead = ((m === 'GET' || m === 'HEAD') && isPublicSeoRoute(p));
-            if (isPrivate || (isMutating && !isPublicRead) || (!isPublicRead && !isStaticAssetPath(p))) {
+            if (isPrivate || (isMutating && !isPublicRead) || (!isPublicRead && !isStaticAssetPath(p) && !(isServiceWorkerAsset(p) && (m === 'GET' || m === 'HEAD')))) {
                 return new Response('Forbidden', { status: 403, headers: { 'Cache-Control': 'private, no-store' } });
             }
         }
 
         try {
             const threatKv = env.AEGIS_THREAT_KV || env.TREISHFIN_SEO_CACHE;
-            // Phase 13.1 L0: skip threat KV entirely on static assets (0 KV ops)
-            if (!isStaticAssetPath(url.pathname)) {
+            // Phase 13.1 L0: skip threat KV entirely on static assets (0 KV ops) and /sw.js
+            if (!isStaticAssetPath(url.pathname) && !isServiceWorkerAsset(url.pathname)) {
                 const now = Date.now();
                 if (mtdMemoryCache.data !== null && now < mtdMemoryCache.expiresAt) {
                     mtdManifest = mtdMemoryCache.data;
@@ -893,7 +911,7 @@ export default {
         // GEO (Generative Engine Optimization) & SITEMAP CACHING HANDLERS
         // =================================================================================
         if (isAiBot && request.method === "GET") {
-            const isAsset = url.pathname.match(/\.(css|js|jpg|jpeg|png|gif|webp|ico|woff|woff2|ttf|eot|svg|xml|json)$/i);
+            const isAsset = isServiceWorkerAsset(url.pathname) || url.pathname.match(/\.(css|js|jpg|jpeg|png|gif|webp|ico|woff|woff2|ttf|eot|svg|xml|json)$/i);
             const isApi = url.pathname.startsWith("/api");
 
             if (!isAsset && !isApi && url.pathname !== '/llms.txt' && url.pathname !== '/ontology.json') {
@@ -1151,6 +1169,9 @@ export default {
                 const isBatchQuotePost = request.method === 'POST' && url.pathname === '/api/v1/market/quotes/batch';
 
                 if (isPublicGetCacheable || isBatchQuotePost) {
+                    const isSinglePostPath = url.pathname.startsWith('/api/v1/posts/url/') || /^\/api\/v1\/posts\/[^/]+$/.test(url.pathname);
+                    const originTimeoutMs = url.pathname.startsWith('/api/v1/posts/url/') ? 6000 : 3500;
+
                     // Build deterministic cache key
                     let apiCacheKey;
                     let requestBodyText = null;
@@ -1183,17 +1204,31 @@ export default {
                         }
                         const edgeHit = await caches.default.match(edgeKey);
                         if (edgeHit) {
-                            const headers = new Headers(edgeHit.headers);
-                            headers.set('X-Cache', 'HIT-EDGE-CACHE');
-                            headers.set('Cache-Control', edgeCacheControlHdr(url.pathname));
-                            headers.set('X-Edge-Cache', 'HIT-EDGE-CACHE');
-                            return addSecurityHeaders(new Response(edgeHit.body, { status: edgeHit.status, headers }));
+                            if (isSinglePostPath) {
+                                const edgeText = await edgeHit.text();
+                                if (isValidSinglePostPayload(edgeText)) {
+                                    const headers = new Headers(edgeHit.headers);
+                                    headers.set('X-Cache', 'HIT-EDGE-CACHE');
+                                    headers.set('Cache-Control', edgeCacheControlHdr(url.pathname));
+                                    headers.set('X-Edge-Cache', 'HIT-EDGE-CACHE');
+                                    return addSecurityHeaders(new Response(edgeText, { status: edgeHit.status, headers }));
+                                }
+                            } else {
+                                const headers = new Headers(edgeHit.headers);
+                                headers.set('X-Cache', 'HIT-EDGE-CACHE');
+                                headers.set('Cache-Control', edgeCacheControlHdr(url.pathname));
+                                headers.set('X-Edge-Cache', 'HIT-EDGE-CACHE');
+                                return addSecurityHeaders(new Response(edgeHit.body, { status: edgeHit.status, headers }));
+                            }
                         }
                     } catch (e) {}
 
                     // SWR: if cached payload exists, return immediately and refresh in background
                     try {
-                        const cachedPayload = await kvGetUnwrap(env, apiCacheKey);
+                        const rawCachedPayload = await kvGetUnwrap(env, apiCacheKey);
+                        const cachedPayload = (rawCachedPayload && (!isSinglePostPath || isValidSinglePostPayload(rawCachedPayload)))
+                            ? rawCachedPayload
+                            : null;
                         if (cachedPayload) {
                             ctx.waitUntil((async () => {
                                 try {
@@ -1208,16 +1243,19 @@ export default {
                                     } else {
                                         refreshReq = proxyReq;
                                     }
-                                    const freshResp = await fetch(refreshReq, { signal: AbortSignal.timeout(3500) });
+                                    const freshResp = await fetch(refreshReq, { signal: AbortSignal.timeout(originTimeoutMs) });
                                     if (freshResp && freshResp.ok) {
                                         const freshBody = await freshResp.text();
-                                        try {
-                                            const edgeKey2 = isBatchQuotePost ? new Request(`https://cache.treishvaamfinance.com/api/v1/market/quotes/batch?tickers=${encodeURIComponent((() => { try { return JSON.parse(requestBodyText || '[]').map(String).sort().join(','); } catch (e) { return ''; } })())}`, { method: 'GET' }) : new Request(request.url, { method: 'GET' });
-                                            const edgeResp = new Response(freshBody, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': edgeCacheControlHdr(url.pathname) } });
-                                            ctx.waitUntil(caches.default.put(edgeKey2, edgeResp.clone()));
-                                        } catch (e) {}
-                                        if (isKvEligibleApi(url.pathname, url.search)) {
-                                            try { await kvPutThrottled(env, ctx, apiCacheKey, freshBody, { expirationTtl: 86400 }, false); } catch (e) {}
+                                        const canCacheFresh = !isSinglePostPath || isValidSinglePostPayload(freshBody);
+                                        if (canCacheFresh) {
+                                            try {
+                                                const edgeKey2 = isBatchQuotePost ? new Request(`https://cache.treishvaamfinance.com/api/v1/market/quotes/batch?tickers=${encodeURIComponent((() => { try { return JSON.parse(requestBodyText || '[]').map(String).sort().join(','); } catch (e) { return ''; } })())}`, { method: 'GET' }) : new Request(request.url, { method: 'GET' });
+                                                const edgeResp = new Response(freshBody, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': edgeCacheControlHdr(url.pathname) } });
+                                                ctx.waitUntil(caches.default.put(edgeKey2, edgeResp.clone()));
+                                            } catch (e) {}
+                                            if (isKvEligibleApi(url.pathname, url.search)) {
+                                                try { await kvPutThrottled(env, ctx, apiCacheKey, freshBody, { expirationTtl: 86400 }, false); } catch (e) {}
+                                            }
                                         }
                                     }
                                 } catch (e) {}
@@ -1251,18 +1289,13 @@ export default {
                         } else {
                             fetchReq = proxyReq;
                         }
-                        const apiResponse = await fetch(fetchReq, { signal: AbortSignal.timeout(3500) });
+                        const apiResponse = await fetch(fetchReq, { signal: AbortSignal.timeout(originTimeoutMs) });
 
                         if (apiResponse && apiResponse.ok) {
                             const bodyText = await apiResponse.text();
                             let shouldCache = true;
-                            if (url.pathname.startsWith('/api/v1/posts/url/') || /^\/api\/v1\/posts\/[^/]+$/.test(url.pathname)) {
-                                try {
-                                    const parsed = JSON.parse(bodyText);
-                                    if (!parsed || !parsed.id || !parsed.title) shouldCache = false;
-                                } catch (e) {
-                                    shouldCache = false;
-                                }
+                            if (isSinglePostPath) {
+                                shouldCache = isValidSinglePostPayload(bodyText);
                             }
                             if (shouldCache) {
                                 try {
@@ -1295,13 +1328,26 @@ export default {
                             const edgeKeyF = isBatchQuotePost ? new Request(`https://cache.treishvaamfinance.com/api/v1/market/quotes/batch?tickers=${encodeURIComponent((() => { try { return JSON.parse(requestBodyText || '[]').map(String).sort().join(','); } catch (e) { return ''; } })())}`, { method: 'GET' }) : new Request(request.url, { method: 'GET' });
                             const edgeFallback = await caches.default.match(edgeKeyF);
                             if (edgeFallback) {
-                                const h = new Headers(edgeFallback.headers);
-                                h.set('X-Cache', 'HIT-OFFLINE-VAULT');
-                                h.set('X-Edge-Cache', 'HIT-OFFLINE-VAULT');
-                                return addSecurityHeaders(new Response(edgeFallback.body, { status: 200, headers: h }));
+                                if (isSinglePostPath) {
+                                    const edgeFbText = await edgeFallback.text();
+                                    if (isValidSinglePostPayload(edgeFbText)) {
+                                        const h = new Headers(edgeFallback.headers);
+                                        h.set('X-Cache', 'HIT-OFFLINE-VAULT');
+                                        h.set('X-Edge-Cache', 'HIT-OFFLINE-VAULT');
+                                        return addSecurityHeaders(new Response(edgeFbText, { status: 200, headers: h }));
+                                    }
+                                } else {
+                                    const h = new Headers(edgeFallback.headers);
+                                    h.set('X-Cache', 'HIT-OFFLINE-VAULT');
+                                    h.set('X-Edge-Cache', 'HIT-OFFLINE-VAULT');
+                                    return addSecurityHeaders(new Response(edgeFallback.body, { status: 200, headers: h }));
+                                }
                             }
                         } catch (e) {}
-                        fallbackCached = await kvGetUnwrap(env, apiCacheKey);
+                        const rawFallbackCached = await kvGetUnwrap(env, apiCacheKey);
+                        fallbackCached = (rawFallbackCached && (!isSinglePostPath || isValidSinglePostPayload(rawFallbackCached)))
+                            ? rawFallbackCached
+                            : null;
                         if (fallbackCached) {
                             return addSecurityHeaders(new Response(fallbackCached, {
                                 status: 200,
@@ -1326,7 +1372,10 @@ export default {
                         }));
                     } catch (e) {
                         try {
-                            const fallbackCached = await kvGetUnwrap(env, apiCacheKey);
+                            const rawFallbackCached = await kvGetUnwrap(env, apiCacheKey);
+                            const fallbackCached = (rawFallbackCached && (!isSinglePostPath || isValidSinglePostPayload(rawFallbackCached)))
+                                ? rawFallbackCached
+                                : null;
                             if (fallbackCached) {
                                 return addSecurityHeaders(new Response(fallbackCached, {
                                     status: 200,
@@ -1358,6 +1407,32 @@ export default {
 
             } catch (e) {
                 return new Response(JSON.stringify({ error: "Backend Service Unavailable" }), { status: 503, headers: { "Content-Type": "application/json" } });
+            }
+        }
+
+        if (isServiceWorkerAsset(url.pathname)) {
+            try {
+                const swResp = await fetch(baseEnhancedRequest, { cf: { cacheTtl: 0, cacheEverything: false } });
+                const swHeaders = new Headers(swResp.headers);
+                swHeaders.set("Cache-Control", "no-cache, no-store, must-revalidate");
+                swHeaders.set("Pragma", "no-cache");
+                swHeaders.set("Expires", "0");
+                if (url.pathname === '/sw.js' && !swHeaders.has("Content-Type")) {
+                    swHeaders.set("Content-Type", "application/javascript; charset=utf-8");
+                }
+                return addSecurityHeaders(new Response(swResp.body, {
+                    status: swResp.status,
+                    statusText: swResp.statusText,
+                    headers: swHeaders
+                }));
+            } catch (e) {
+                return addSecurityHeaders(new Response("Service Worker Unavailable", {
+                    status: 503,
+                    headers: {
+                        "Cache-Control": "no-cache, no-store, must-revalidate",
+                        "Pragma": "no-cache"
+                    }
+                }));
             }
         }
 
@@ -1493,7 +1568,12 @@ export default {
                 // Phase 7 HA Execution: Attempt to fetch from Edge KV cache first
                 try {
                     const cachedStr = await env.TREISHFIN_SEO_CACHE.get(kvKey);
-                    if (cachedStr) post = JSON.parse(cachedStr);
+                    if (cachedStr) {
+                        const parsedCached = JSON.parse(cachedStr);
+                        if (isValidSinglePostPayload(parsedCached)) {
+                            post = parsedCached;
+                        }
+                    }
                 } catch (e) { }
 
                 // If cache miss or backend is required, execute secure fetch
@@ -1508,16 +1588,22 @@ export default {
                         ssrHeaders.set("X-Aegis-Edge-Timestamp", apiTimestamp);
                         ssrHeaders.set("Accept", "application/json");
 
-                        const apiResp = await fetch(`${BACKEND_URL}${apiPath}`, { headers: ssrHeaders });
+                        const apiResp = await fetch(`${BACKEND_URL}${apiPath}`, {
+                            headers: ssrHeaders,
+                            signal: AbortSignal.timeout(6000)
+                        });
                         if (apiResp.ok) {
-                            post = await apiResp.json();
-                            // Asynchronously hydrate the HA KV cache
-                            ctx.waitUntil(env.TREISHFIN_SEO_CACHE.put(kvKey, JSON.stringify(post), { expirationTtl: 86400 }));
+                            const fetchedPost = await apiResp.json();
+                            if (isValidSinglePostPayload(fetchedPost)) {
+                                post = fetchedPost;
+                                // Asynchronously hydrate the HA KV cache
+                                ctx.waitUntil(env.TREISHFIN_SEO_CACHE.put(kvKey, JSON.stringify(post), { expirationTtl: 86400 }));
+                            }
                         }
                     } catch (e) { }
                 }
 
-                if (!post) return addSecurityHeaders(response);
+                if (!isValidSinglePostPayload(post)) return addSecurityHeaders(response);
 
                 const cspHeader = response.headers.get("Content-Security-Policy") || "";
                 const nonceMatch = cspHeader.match(/'nonce-([^']+)'/);

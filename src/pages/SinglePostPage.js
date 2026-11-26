@@ -46,12 +46,18 @@
  * - DO-NOT-DELETE RULE (ABSOLUTE):
  * This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions.
  * It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
+ *
+ * - EDITED (Batch 4 - Dead Download Route Removal & Empty Fallback Guard):
+ * • Added `isValidPost()` guard on `window.__PRELOADED_STATE__`, `getPostByUrlId()` responses, and render gating so empty `{}` Worker fallbacks never suppress fetches or mount a blank `Uncategorized / N/A` shell.
+ * • Added 1200ms single automatic retry and explicit Retry button error UI on failed/empty post loads.
+ * • Replaced dead file-download image construction with `/api/v1/uploads/` resolution (`getOptimizedImageIds` + `SmartMediaRenderer`) while keeping video playback intact.
  */
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { getPostByUrlId, API_URL } from '../apiConfig';
+import { getOptimizedImageIds } from '../utils/imageOptimization';
 import DOMPurify from 'dompurify';
 import { Calendar, User, ArrowLeft, Clock, Share2, Tag, Loader2, BookmarkPlus } from 'lucide-react';
 import ShareModal from '../components/ShareModal';
@@ -91,6 +97,40 @@ const addDompurifyIframeHook = () => {
     });
 };
 
+const isValidPost = (p) => Boolean(p && typeof p === 'object' && (p.id || p.title));
+const VIDEO_MEDIA_REGEX = /\.(mp4|m3u8|webm)(\?.*)?$/i;
+
+const resolveCoverMediaInput = (rawMedia) => {
+    if (!rawMedia || typeof rawMedia !== 'string') return '';
+    const trimmed = rawMedia.trim();
+    if (!trimmed || trimmed.includes('[object Object]')) return '';
+
+    const isVideo =
+        VIDEO_MEDIA_REGEX.test(trimmed) ||
+        trimmed.includes('/raw/') ||
+        trimmed.includes('/hls/') ||
+        trimmed.startsWith('raw/') ||
+        trimmed.startsWith('hls/');
+
+    if (isVideo) {
+        if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+        if (trimmed.startsWith('/api/v1/uploads/')) return trimmed;
+        if (trimmed.startsWith('/uploads/')) return `/api/v1${trimmed}`;
+        if (trimmed.startsWith('uploads/')) return `/api/v1/${trimmed}`;
+        if (trimmed.startsWith('/')) return trimmed;
+        return `${API_URL}/${trimmed.replace(/^\/+/, '')}`;
+    }
+
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+    if (trimmed.startsWith('/api/v1/uploads/')) return trimmed;
+    if (trimmed.startsWith('/uploads/')) return `/api/v1${trimmed}`;
+    if (trimmed.startsWith('uploads/')) return `/api/v1/${trimmed}`;
+    if (trimmed.startsWith('/')) return trimmed;
+
+    const resolvedFile = /\.[a-z0-9]{2,5}(\?.*)?$/i.test(trimmed) ? trimmed : `${trimmed}.webp`;
+    return `/api/v1/uploads/${resolvedFile}`;
+};
+
 const SinglePostPage = () => {
     const params = useParams();
     const id = params?.urlArticleId || params?.id;
@@ -98,6 +138,7 @@ const SinglePostPage = () => {
     const [post, setPost] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [retryKey, setRetryKey] = useState(0);
     const [isShareModalOpen, setIsShareModalOpen] = useState(false);
 
     const [activeId, setActiveId] = useState('');
@@ -114,40 +155,61 @@ const SinglePostPage = () => {
     useEffect(() => {
         if (!id) return;
         let isMounted = true;
+        let retryTimer = null;
 
-        if (typeof window !== 'undefined' && window.__PRELOADED_STATE__) {
+        if (retryKey === 0 && typeof window !== 'undefined' && isValidPost(window.__PRELOADED_STATE__)) {
             const preloaded = window.__PRELOADED_STATE__;
             if (preloaded.id == id || preloaded.urlArticleId == id || preloaded.userFriendlySlug == id) {
                 setPost(preloaded);
+                setError(null);
                 setLoading(false);
                 return;
             }
         }
 
-        const fetchPost = async () => {
-            setLoading(true);
-            setError(null);
+        const fetchPost = async (isRetry = false) => {
+            if (!isRetry) {
+                setLoading(true);
+                setError(null);
+            }
             try {
                 const response = await getPostByUrlId(id);
-                if (isMounted) {
-                    if (response?.data && typeof response.data === 'object') {
-                        setPost(response.data);
-                    } else {
-                        setError("Article not found or returned an invalid response.");
-                    }
+                if (!isMounted) return;
+                if (isValidPost(response?.data)) {
+                    setPost(response.data);
+                    setError(null);
                     setLoading(false);
+                    return;
                 }
+                if (!isRetry) {
+                    retryTimer = setTimeout(() => {
+                        if (isMounted) fetchPost(true);
+                    }, 1200);
+                    return;
+                }
+                setPost(null);
+                setError('This article could not be loaded right now. Please try again.');
+                setLoading(false);
             } catch (err) {
-                if (isMounted) {
-                    setError("Failed to load article. It may have been removed or the server is unavailable.");
-                    setLoading(false);
+                if (!isMounted) return;
+                if (!isRetry) {
+                    retryTimer = setTimeout(() => {
+                        if (isMounted) fetchPost(true);
+                    }, 1200);
+                    return;
                 }
+                setPost(null);
+                setError('This article could not be loaded right now. Please try again.');
+                setLoading(false);
             }
         };
 
-        fetchPost();
-        return () => { isMounted = false; };
-    }, [id]);
+        fetchPost(false);
+        return () => {
+            isMounted = false;
+            if (retryTimer) clearTimeout(retryTimer);
+        };
+    }, [id, retryKey]);
 
     useEffect(() => {
         if (post?.title) {
@@ -261,15 +323,24 @@ const SinglePostPage = () => {
         );
     }
 
-    if (error || !post) {
+    if (error || !isValidPost(post)) {
         return (
             <div className="flex flex-col h-[70vh] items-center justify-center bg-slate-50 dark:bg-slate-900 px-4 transition-colors duration-300">
                 <div className="bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 p-8 rounded-2xl max-w-md text-center border border-red-100 dark:border-red-800">
-                    <h2 className="text-2xl font-bold mb-3">Article Not Found</h2>
-                    <p className="mb-6 opacity-80">{error || "This article could not be loaded."}</p>
-                    <Link href="/" className="inline-flex items-center text-sky-600 dark:text-sky-400 hover:text-sky-800 dark:hover:text-sky-300 font-bold bg-white dark:bg-slate-800 px-6 py-2 rounded-full shadow-sm">
-                        <ArrowLeft size={16} className="mr-2" /> Back to Feed
-                    </Link>
+                    <h2 className="text-2xl font-bold mb-3">Article Unavailable</h2>
+                    <p className="mb-6 opacity-80">{error || 'This article could not be loaded right now. Please try again.'}</p>
+                    <div className="flex items-center justify-center gap-3 flex-wrap">
+                        <button
+                            type="button"
+                            onClick={() => setRetryKey((k) => k + 1)}
+                            className="inline-flex items-center px-6 py-2 rounded-full font-bold bg-sky-600 hover:bg-sky-700 text-white shadow-sm transition-colors"
+                        >
+                            Retry
+                        </button>
+                        <Link href="/" className="inline-flex items-center text-sky-600 dark:text-sky-400 hover:text-sky-800 dark:hover:text-sky-300 font-bold bg-white dark:bg-slate-800 px-6 py-2 rounded-full shadow-sm">
+                            <ArrowLeft size={16} className="mr-2" /> Back to Feed
+                        </Link>
+                    </div>
                 </div>
             </div>
         );
@@ -289,17 +360,17 @@ const SinglePostPage = () => {
 
     const postUrl = clientUrl || `https://treishvaamfinance.com/category/${categorySlug}/${post?.userFriendlySlug}/${post?.urlArticleId}`;
 
-    const activeImage = post?.coverImageUrl || post?.thumbnails?.[0]?.imageUrl || post?.thumbnailUrl;
-    let coverImageUrl = 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&q=80&w=1200';
-    if (activeImage && typeof activeImage === 'string' && !activeImage.includes('[object Object]')) {
-        if (activeImage.startsWith('http') || activeImage.startsWith('/')) {
-            coverImageUrl = activeImage.startsWith('/uploads/') ? `/api/v1${activeImage}` : activeImage;
-        } else if (activeImage.endsWith('.mp4') || activeImage.endsWith('.m3u8') || activeImage.includes('/raw/') || activeImage.includes('/hls/')) {
-            coverImageUrl = `${API_URL}/${activeImage.replace(/^\/+/, '')}`;
-        } else {
-            coverImageUrl = `${API_URL}/api/v1/files/download/${activeImage}`;
-        }
-    }
+    const activeImage = [post?.coverImageUrl, post?.thumbnails?.[0]?.imageUrl, post?.thumbnailUrl]
+        .find((val) => typeof val === 'string' && val.trim() !== '' && !val.includes('[object Object]'));
+    const resolvedCover = resolveCoverMediaInput(activeImage);
+    const isCoverVideo = Boolean(
+        resolvedCover &&
+        (VIDEO_MEDIA_REGEX.test(resolvedCover) || resolvedCover.includes('/raw/') || resolvedCover.includes('/hls/'))
+    );
+    const optimizedCover = !isCoverVideo && resolvedCover ? getOptimizedImageIds(resolvedCover) : null;
+    const coverImageUrl = isCoverVideo
+        ? resolvedCover
+        : (resolvedCover || optimizedCover?.src || 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&q=80&w=1200');
 
     const imageAltText = post?.coverImageAltText || post?.thumbnailAltText || post?.title || 'Article cover image';
     const defensivePostProp = { id: id || '', ...(post || {}) };

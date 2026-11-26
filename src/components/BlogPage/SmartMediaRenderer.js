@@ -44,6 +44,11 @@
  * - DO-NOT-DELETE RULE (ABSOLUTE):
  * This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions. 
  * It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
+ *
+ * - EDITED (Batch 4 - Bare UUID Image Thumbnail Fix):
+ * • Computed `isVideo` on trimmed `mediaUrl` BEFORE path normalization.
+ * • Removed leading-`/` prepend for non-video images so bare upload UUIDs stay bare for `ResponsiveAuthImage` / `imageOptimization.js` instead of being misclassified as static site assets (404), while normalizing `uploads/` and `/uploads/` to `/api/v1/uploads/`.
+ * • Preserved exact video normalization, `360p.m3u8` rewrite, `master.m3u8` fallback, `EnterpriseVideoPlayer`, and `mounted` hydration shield.
  */
 
 import React, { memo, useEffect, useState, useRef } from 'react';
@@ -75,8 +80,10 @@ const SmartMediaRenderer = memo(({
     const videoRefLocal = videoRef;
 
     useEffect(() => {
-        if (!mounted || layoutContext === 'article') return;
-        let normalizedUrl = mediaUrl && (mediaUrl.startsWith('http') || mediaUrl.startsWith('/')) ? mediaUrl : (mediaUrl ? `/${mediaUrl}` : '');
+        if (!mounted || layoutContext === 'article' || !mediaUrl || typeof mediaUrl !== 'string' || mediaUrl.includes('[object Object]')) return;
+        const rawMediaUrl = mediaUrl.trim();
+        if (!rawMediaUrl) return;
+        let normalizedUrl = rawMediaUrl.startsWith('http') || rawMediaUrl.startsWith('/') ? rawMediaUrl : `/${rawMediaUrl}`;
         if (normalizedUrl.startsWith('/uploads/')) {
             normalizedUrl = `/api/v1${normalizedUrl}`;
         } else if (normalizedUrl.startsWith('uploads/')) {
@@ -129,24 +136,28 @@ const SmartMediaRenderer = memo(({
         };
     }, [mounted, mediaUrl, layoutContext]);
 
-    if (!mounted || !mediaUrl || typeof mediaUrl !== 'string' || mediaUrl.includes('[object Object]')) {
+    if (!mounted || !mediaUrl || typeof mediaUrl !== 'string' || mediaUrl.includes('[object Object]') || mediaUrl.trim() === '') {
         return <div className={`bg-slate-200 dark:bg-slate-800 animate-pulse ${className}`} style={{ width, height }} />;
     }
 
-    // Path normalization: Ensure absolute URL structure
-    let normalizedUrl = mediaUrl.startsWith('http') || mediaUrl.startsWith('/')
-        ? mediaUrl
-        : `/${mediaUrl}`;
-    if (normalizedUrl.startsWith('/uploads/')) {
-        normalizedUrl = `/api/v1${normalizedUrl}`;
-    }
-
-    const isVideo = VIDEO_EXT_REGEX.test(normalizedUrl) || normalizedUrl.includes('/raw/') || normalizedUrl.includes('/hls/');
+    const rawMediaUrl = mediaUrl.trim();
+    const isVideo =
+        VIDEO_EXT_REGEX.test(rawMediaUrl) ||
+        rawMediaUrl.includes('/raw/') ||
+        rawMediaUrl.includes('/hls/') ||
+        rawMediaUrl.startsWith('raw/') ||
+        rawMediaUrl.startsWith('hls/');
 
     if (!isVideo) {
+        let imageBaseName = rawMediaUrl;
+        if (rawMediaUrl.startsWith('/uploads/')) {
+            imageBaseName = `/api/v1${rawMediaUrl}`;
+        } else if (rawMediaUrl.startsWith('uploads/')) {
+            imageBaseName = `/api/v1/${rawMediaUrl}`;
+        }
         return (
             <ResponsiveAuthImage
-                baseName={normalizedUrl}
+                baseName={imageBaseName}
                 alt={alt}
                 className={className}
                 sizes={sizes}
@@ -155,6 +166,16 @@ const SmartMediaRenderer = memo(({
                 height={height}
             />
         );
+    }
+
+    // Path normalization: Ensure absolute URL structure for video streams
+    let normalizedUrl = rawMediaUrl.startsWith('http') || rawMediaUrl.startsWith('/')
+        ? rawMediaUrl
+        : `/${rawMediaUrl}`;
+    if (normalizedUrl.startsWith('/uploads/')) {
+        normalizedUrl = `/api/v1${normalizedUrl}`;
+    } else if (normalizedUrl.startsWith('uploads/')) {
+        normalizedUrl = `/api/v1/${normalizedUrl}`;
     }
 
     if (layoutContext === 'article') {

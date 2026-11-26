@@ -75,11 +75,42 @@
  * - DO-NOT-DELETE RULE:
  * This IMMUTABLE CHANGE HISTORY section must never be deleted,
  * truncated, rewritten, or regenerated. Future AI must append only.
+ *
+ * - EDITED (Batch 4 - Dead Download Route Removal & Empty Post Guard):
+ *   • Added `resolveUploadImageUrl()` helper routing bare/upload thumbnails to `/api/v1/uploads/` with `.webp` extension fallback and `/logo.webp` fallback instead of the dead file-download route.
+ *   • Updated `generateMetadata()` post check to require `post.id || post.title` so empty `{}` Worker fallbacks are not treated as valid articles.
  */
 import SinglePostPage from '../../../../../src/pages/SinglePostPage';
 import { buildAegisSsrHeaders } from '../../../../../src/lib/aegis-edge-signer';
 
 export const runtime = 'edge';
+
+function resolveUploadImageUrl(rawUrl: unknown, apiBase = 'https://treishvaamfinance.com'): string {
+    const fallback = 'https://treishvaamfinance.com/logo.webp';
+    if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.includes('[object Object]')) {
+        return fallback;
+    }
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return fallback;
+    const siteOrigin = apiBase || 'https://treishvaamfinance.com';
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+        return trimmed;
+    }
+    if (trimmed.startsWith('/api/v1/uploads/')) {
+        return `${siteOrigin}${trimmed}`;
+    }
+    if (trimmed.startsWith('/uploads/')) {
+        return `${siteOrigin}/api/v1${trimmed}`;
+    }
+    if (trimmed.startsWith('uploads/')) {
+        return `${siteOrigin}/api/v1/${trimmed}`;
+    }
+    if (trimmed.startsWith('/')) {
+        return `${siteOrigin}${trimmed}`;
+    }
+    const withExt = /\.[a-z0-9]{2,5}(\?.*)?$/i.test(trimmed) ? trimmed : `${trimmed}.webp`;
+    return `${siteOrigin}/api/v1/uploads/${withExt}`;
+}
 
 // Native Next.js Server-Side SEO Generation at the Edge
 export async function generateMetadata({ params }: { params: any }) {
@@ -109,13 +140,13 @@ export async function generateMetadata({ params }: { params: any }) {
 
         const post = await res.json();
 
-        if (!post || typeof post !== 'object') {
-            return { title: 'Article | Treishvaam Finance' };
+        if (!post || typeof post !== 'object' || (!post.id && !post.title)) {
+            return { title: 'Article Not Found | Treishvaam Finance' };
         }
 
-        const coverImage = post?.thumbnailUrl
-            ? `${API_URL}/api/v1/files/download/${post.thumbnailUrl}`
-            : 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&q=80&w=1200';
+        const candidateImage = [post?.thumbnailUrl, post?.thumbnails?.[0]?.imageUrl, post?.coverImageUrl]
+            .find((val) => typeof val === 'string' && val.trim() !== '' && !val.includes('[object Object]') && !/\.(mp4|m3u8|webm)(\?.*)?$/i.test(val.trim()) && !val.includes('/raw/') && !val.includes('/hls/'));
+        const coverImage = resolveUploadImageUrl(candidateImage, 'https://treishvaamfinance.com');
 
         const title = post?.title ? `${post.title} | Treishvaam Finance` : 'Article | Treishvaam Finance';
         const description = post?.metaDescription || post?.excerpt || '';
