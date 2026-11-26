@@ -13,6 +13,7 @@
  * - DO-NOT-DELETE RULE:
  * This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions.
  * It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
+ * - EDITED (Batch 3 - Horizontal Scrollbar Visibility): Removed `no-scrollbar` from `overflow-x-auto` wrapper so table scrolling remains visible/accessible on narrow viewports.
  */
 import React from 'react';
 import { FaEdit, FaTrash, FaCopy, FaEye, FaSort, FaSortUp, FaSortDown, FaPenFancy } from 'react-icons/fa';
@@ -89,7 +90,7 @@ const PostTable = ({
 
     return (
         <div className="bg-white rounded border border-slate-200 overflow-hidden">
-            <div className="overflow-x-auto no-scrollbar">
+            <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-slate-200">
                     <thead>
                         <tr>

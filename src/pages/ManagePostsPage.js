@@ -7,6 +7,7 @@
  * - EDITED (Phase 7 - Cloudflare UI Overhaul):
  * • Streamlined container padding and header typography to match high-density slate aesthetic.
  * • Prepared outer layout for strict Data Grid rendering, removing heavy shadows and spacing.
+ * - EDITED (Batch 3 - Responsive Width Containment): Added `w-full min-w-0` to outer page container to prevent horizontal flex overflow inside `DashboardLayout`.
  */
 import React, { useMemo } from 'react';
 import Link from 'next/link';
@@ -28,7 +29,7 @@ const ManagePostsPage = () => {
     } = useManagePosts();
 
     return (
-        <div className="p-4 md:p-6 max-w-[1600px] mx-auto min-h-[calc(100vh-80px)] flex flex-col space-y-4 font-sans text-slate-900 bg-white">
+        <div className="p-4 md:p-6 max-w-[1600px] mx-auto w-full min-w-0 min-h-[calc(100vh-80px)] flex flex-col space-y-4 font-sans text-slate-900 bg-white">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight">Content Library</h1>

@@ -10,10 +10,13 @@
  * • Condensed Quick Navigation and System Alerts into a high-density vertical list with 1px borders and text-[11px] tracking.
  * - EDITED (Phase 12.2 - Auth Gating & Safe Array Unwrap):
  * • Gated fetchPostsForStats on !authLoading && isAuthenticated and safely unwrapped response payload with extractArray.
+ * - EDITED (Batch 3 - Central API_URL, Visibility-Gated Polling & Flex Width Fix):
+ * • Imported `API_URL` from `../apiConfig` and removed hardcoded fallback env URL.
+ * • Increased background stats poll interval from 30s to 120s and skipped ticks while `document.hidden` is true; added `w-full min-w-0` to outer container.
  */
 import React, { useEffect, useState, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { getAllPostsForAdmin as getPosts } from '../apiConfig';
+import { getAllPostsForAdmin as getPosts, API_URL } from '../apiConfig';
 import { FaLinkedin, FaFileAlt, FaPlus, FaNewspaper, FaClock, FaCheckCircle, FaExclamationTriangle, FaUserEdit } from 'react-icons/fa';
 import Link from 'next/link';
 import ApiStatusPanel from '../components/ApiStatusPanel';
@@ -30,7 +33,6 @@ const DashboardPage = () => {
     const { user, isAuthenticated, loading: authLoading } = useAuth();
     const [posts, setPosts] = useState([]);
     const [error, setError] = useState('');
-    const API_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://backend.treishvaamgroup.com';
 
     const linkedInAuthUrl = `${API_URL}/api/v1/oauth2/authorization/linkedin`;
 
@@ -46,7 +48,7 @@ const DashboardPage = () => {
             }
         };
         fetchPostsForStats();
-        const intervalId = setInterval(fetchPostsForStats, 30000);
+        const intervalId = setInterval(() => { if (typeof document === 'undefined' || !document.hidden) { fetchPostsForStats(); } }, 120000);
         return () => clearInterval(intervalId);
     }, [authLoading, isAuthenticated]);
 
@@ -55,7 +57,7 @@ const DashboardPage = () => {
     const totalDrafts = useMemo(() => Array.isArray(posts) ? posts.filter(p => p.status === 'DRAFT').length : 0, [posts]);
 
     return (
-        <div className="p-4 md:p-6 max-w-[1600px] mx-auto space-y-6 font-sans text-slate-900 bg-white min-h-screen">
+        <div className="p-4 md:p-6 max-w-[1600px] mx-auto w-full min-w-0 space-y-6 font-sans text-slate-900 bg-white min-h-screen">
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-200 pb-4">
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight">Overview</h1>

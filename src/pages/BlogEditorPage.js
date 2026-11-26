@@ -45,6 +45,9 @@
  * - DO-NOT-DELETE RULE (ABSOLUTE):
  * This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions.
  * It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
+ * - EDITED (Batch 3 - Sidebar/Navbar Overlap & Responsive Canvas Fix):
+ * • Removed duplicate negative horizontal/vertical margins and fixed-screen overflow clipping on outer container (now `min-h-[calc(100vh-92px)] lg:h-[calc(100vh-92px)] lg:overflow-hidden w-full min-w-0`) so Meta & Routing Title/Slug never clips behind DashboardLayout `<aside>` or Navbar.
+ * • Widened desktop Meta sidebar (`w-full lg:w-[320px] xl:w-[360px] flex-shrink-0`) and removed `md:w-1/4`, undefined `custom-scrollbar`, and `style={{ maxHeight: '100vh' }}`; updated canvas to `flex-1 min-w-0 lg:overflow-y-auto p-3 sm:p-6 lg:p-8`.
  */
 "use client";
 import React, { useState, useRef, useEffect, useCallback } from 'react';
@@ -486,7 +489,7 @@ const BlogEditorPage = () => {
     };
 
     return (
-        <div className="flex flex-col h-screen bg-slate-100 overflow-hidden text-slate-900 font-sans -mx-4 sm:-mx-6 lg:-mx-8 -my-6">
+        <div className="flex flex-col min-h-[calc(100vh-92px)] lg:h-[calc(100vh-92px)] lg:overflow-hidden bg-slate-100 text-slate-900 font-sans w-full min-w-0">
             <input type="file" id="file-upload" name="file-upload" ref={fileInputRef} className="hidden" accept="image/*" />
             <input type="file" id="video-upload" name="video-upload" ref={videoInputRef} className="hidden" accept="video/mp4,video/quicktime,video/webm" onChange={handleCoverVideoFileChange} />
 
@@ -494,10 +497,10 @@ const BlogEditorPage = () => {
             {modalState.isOpen && <CropModal src={modalState.src} type={modalState.type} onClose={() => setModalState({ isOpen: false, type: null, src: '', aspect: undefined })} onSave={handleCropSave} aspect={modalState.aspect} />}
             <LockChoiceModal isOpen={isLockChoiceModalOpen} onChoice={handleLockChoice} />
 
-            <div className="flex flex-col md:flex-row flex-grow overflow-hidden h-full">
+            <div className="flex flex-col lg:flex-row flex-1 min-w-0 lg:overflow-hidden">
 
                 {/* Meta Configuration Sidebar (25%) */}
-                <div className="w-full md:w-1/4 xl:w-[25%] bg-slate-50 border-r border-slate-200 flex flex-col overflow-y-auto custom-scrollbar shadow-sm z-10" style={{ maxHeight: '100vh' }}>
+                <div className="w-full lg:w-[320px] xl:w-[360px] flex-shrink-0 bg-slate-50 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col lg:overflow-y-auto shadow-sm z-10">
                     <div className="sticky top-0 bg-slate-50/95 backdrop-blur z-20 px-5 py-4 border-b border-slate-200 flex justify-between items-center shadow-sm">
                         <div className="flex items-center text-xs font-bold uppercase tracking-wider text-slate-700">
                             <FaPenNib className="text-slate-400 mr-2" />
@@ -555,7 +558,7 @@ const BlogEditorPage = () => {
                 </div>
 
                 {/* Zen-Mode Rich Text Editor Canvas (75%) */}
-                <div className="w-full md:w-3/4 xl:w-[75%] bg-slate-200/50 flex flex-col relative overflow-y-auto custom-scrollbar p-0 sm:p-6 lg:p-8">
+                <div className="flex-1 min-w-0 bg-slate-200/50 flex flex-col relative lg:overflow-y-auto p-3 sm:p-6 lg:p-8">
                     <div className="w-full max-w-5xl mx-auto h-full min-h-[700px] flex flex-col shadow-sm rounded-lg border border-slate-200 bg-white">
                         <EditorForm
                             content={content}

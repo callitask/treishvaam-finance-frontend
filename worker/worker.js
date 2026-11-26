@@ -84,6 +84,10 @@
  * - EDITED (Phase 3.5 - VULN-26 XSS-Protection Disable & CSP-Nonced Preloaded State):
  *   1. Changed `newHeaders.set("X-XSS-Protection", "1; mode=block")` → `newHeaders.set("X-XSS-Protection", "0")` (modern standard; eliminates legacy XSS-Auditor XS-Leaks).
  *   2. In the `/category/` and `/market/` HTMLRewriter blocks: extracted the per-request CSP nonce from the response's `Content-Security-Policy` header (`cspHeader`, `nonceMatch`, `nonceAttr`) and replaced `<script>window.__PRELOADED_STATE__ = ...` with `<script${nonceAttr}>window.__PRELOADED_STATE__ = ...` so the preloaded hydration scripts carry the CSP nonce emitted by Next.js middleware. All Phase 0 `/sys/*` auth, verifiedBot bypass, strict Referer, `.slice()` validation, and Phase 13.1/13.5/13.7 logic untouched (Rules 21/38).
+ * - EDITED (Batch 3 - /dashboard HTML Cache Isolation & Bounded Private API Timeouts):
+ *   1. Added `pathname.startsWith('/api/v1/posts/admin')` to `isNeverCacheRequest`.
+ *   2. Bounded private API proxy fetches (`isNeverCacheRequest` and `hasAuthHeader || isPrivateOrAdminApi`) with `AbortSignal.timeout(90000)` and structured JSON `504`/`502` responses (`private, no-store`).
+ *   3. Isolated `/dashboard*`, `/login*`, and authenticated HTML/SPA responses via `isNeverCacheHtml`: skipped `caches.default.put` and stale-cache fallback, and stamped `Cache-Control: private, no-store, no-cache, must-revalidate` + `Pragma: no-cache` on returned responses. All public SEO/GEO/L0/L1/L2 caching and Phase 0/3.5 security gates untouched.
  */
 
 // =================================================================================
@@ -176,7 +180,7 @@ function isNeverCacheRequest(req, pathname) {
         if (pathname.startsWith('/dashboard') || pathname.startsWith('/login')) return true;
         if (pathname.startsWith('/api/v1/admin/') || pathname.startsWith('/api/v1/node/') || pathname.startsWith('/api/v1/analytics/') || pathname.startsWith('/api/v1/status') || pathname.startsWith('/api/v1/api-status') || pathname.startsWith('/api/v1/monitoring') || pathname.startsWith('/api/v1/aegis/') || pathname.startsWith('/api/v1/auth/') || pathname.startsWith('/api/v1/users/') || pathname.startsWith('/api/v1/profile/') || pathname.startsWith('/api/v1/preferences/') || pathname.startsWith('/api/v1/video/key/')) return true;
         if (/^\/api\/v1\/posts\/\d+(\/.*)?$/.test(pathname)) return true;
-        if (pathname.startsWith('/api/v1/posts/manage') || pathname.startsWith('/api/v1/posts/all') || pathname.startsWith('/api/v1/posts/draft')) return true;
+        if (pathname.startsWith('/api/v1/posts/manage') || pathname.startsWith('/api/v1/posts/all') || pathname.startsWith('/api/v1/posts/draft') || pathname.startsWith('/api/v1/posts/admin')) return true;
         return false;
     } catch (e) { return false; }
 }
@@ -992,7 +996,26 @@ export default {
 
                 // Phase 13.5 Strict Never-Cache (L1+L2) + purge-or-forward
                 if (isNeverCacheRequest(request, url.pathname)) {
-                    const apiResp = await fetch(proxyReq);
+                    let apiResp;
+                    try {
+                        apiResp = await fetch(proxyReq, { signal: AbortSignal.timeout(90000) });
+                    } catch (proxyErr) {
+                        const isTimeout = proxyErr && (proxyErr.name === 'TimeoutError' || proxyErr.name === 'AbortError');
+                        return addSecurityHeaders(new Response(
+                            JSON.stringify({
+                                error: isTimeout ? 'Gateway Timeout' : 'Bad Gateway',
+                                detail: isTimeout ? 'Upstream request timed out' : 'Upstream connection failed'
+                            }),
+                            {
+                                status: isTimeout ? 504 : 502,
+                                headers: {
+                                    'Content-Type': 'application/json; charset=utf-8',
+                                    'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+                                    'Pragma': 'no-cache'
+                                }
+                            }
+                        ));
+                    }
                     try {
                         if (isAdminMutation(request, url.pathname) && apiResp.ok) {
                             ctx.waitUntil(purgeFeedCaches(env, ctx, url.pathname));
@@ -1010,7 +1033,26 @@ export default {
 
                 // Complete KV Cache bypass for Authenticated / Admin APIs
                 if (hasAuthHeader || isPrivateOrAdminApi) {
-                    const apiResp = await fetch(proxyReq);
+                    let apiResp;
+                    try {
+                        apiResp = await fetch(proxyReq, { signal: AbortSignal.timeout(90000) });
+                    } catch (proxyErr) {
+                        const isTimeout = proxyErr && (proxyErr.name === 'TimeoutError' || proxyErr.name === 'AbortError');
+                        return addSecurityHeaders(new Response(
+                            JSON.stringify({
+                                error: isTimeout ? 'Gateway Timeout' : 'Bad Gateway',
+                                detail: isTimeout ? 'Upstream request timed out' : 'Upstream connection failed'
+                            }),
+                            {
+                                status: isTimeout ? 504 : 502,
+                                headers: {
+                                    'Content-Type': 'application/json; charset=utf-8',
+                                    'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+                                    'Pragma': 'no-cache'
+                                }
+                            }
+                        ));
+                    }
                     try {
                         if (isAdminMutation(request, url.pathname) && apiResp.ok) ctx.waitUntil(purgeFeedCaches(env, ctx, url.pathname));
                     } catch (e) {}
@@ -1330,6 +1372,7 @@ export default {
 
         let response;
         const isRscRequest = request.headers.get("RSC") === "1" || request.headers.has("Next-Router-Prefetch") || request.headers.has("Next-Url") || request.headers.get("Accept")?.includes("text/x-component");
+        const isNeverCacheHtml = isNeverCacheRequest(request, url.pathname);
 
         const cacheUrl = new URL(request.url);
         if (isRscRequest) {
@@ -1354,7 +1397,7 @@ export default {
                 }
             }
 
-            if (response && response.ok) {
+            if (!isNeverCacheHtml && response && response.ok) {
                 const clone = response.clone();
                 const cacheHeaders = new Headers(clone.headers);
                 cacheHeaders.set("Cache-Control", "public, max-age=600");
@@ -1366,12 +1409,33 @@ export default {
         }
 
         if (!response || response.status >= 500) {
-            const cachedResponse = await cache.match(cacheKey);
-            if (cachedResponse) {
-                response = new Response(cachedResponse.body, cachedResponse);
-            } else {
-                if (!response) return new Response("Service Unavailable", { status: 503 });
+            if (!isNeverCacheHtml) {
+                const cachedResponse = await cache.match(cacheKey);
+                if (cachedResponse) {
+                    response = new Response(cachedResponse.body, cachedResponse);
+                } else {
+                    if (!response) return new Response("Service Unavailable", { status: 503 });
+                }
+            } else if (!response) {
+                return addSecurityHeaders(new Response("Service Unavailable", {
+                    status: 503,
+                    headers: {
+                        "Cache-Control": "private, no-store, no-cache, must-revalidate",
+                        "Pragma": "no-cache"
+                    }
+                }));
             }
+        }
+
+        if (isNeverCacheHtml && response) {
+            const neverCacheHeaders = new Headers(response.headers);
+            neverCacheHeaders.set("Cache-Control", "private, no-store, no-cache, must-revalidate");
+            neverCacheHeaders.set("Pragma", "no-cache");
+            return addSecurityHeaders(new Response(response.body, {
+                status: response.status,
+                statusText: response.statusText,
+                headers: neverCacheHeaders
+            }));
         }
 
         // =================================================================================

@@ -11,6 +11,10 @@
  * • Refactored into a high-density, collapsible sidebar.
  * • Migrated palette from gray/sky to slate monochromatic for aesthetic cohesion.
  * • Implemented `w-56` to `w-16` transition state.
+ * - EDITED (Batch 3 - Dashboard Overlap, Sticky Sidebar & Nested Main Fix):
+ * • Removed negative top margin offset and switched outer wrapper `overflow-hidden` to `overflow-x-clip` (`min-h-screen`) so desktop `<aside>` sticks cleanly below the `92px` Navbar (`md:sticky md:top-[92px] md:h-[calc(100vh-92px)] overflow-y-auto`).
+ * • Raised mobile drawer `z-30` to `z-[120]` with pointer-events gating (`pointer-events-auto` / `pointer-events-none`) above mobile Navbar (`z-[100]`), and shifted mobile sticky bar to `sticky top-14 z-20`.
+ * • Replaced invalid nested main landmark with `<div className="flex-1 min-w-0 w-full relative">` to eliminate Flexbox horizontal overflow.
  */
 import React, { useState } from 'react';
 import { FaTachometerAlt, FaFileAlt, FaPlusSquare, FaBars, FaTimes, FaFileSignature, FaServer, FaChartBar, FaChevronLeft, FaChevronRight } from 'react-icons/fa';
@@ -64,14 +68,14 @@ const DashboardLayout = ({ children }) => {
 
     return (
         <PrivateRoute>
-            <div className="flex flex-1 overflow-hidden -mx-4 sm:-mx-6 lg:-mx-8 -mt-6 bg-slate-50">
+            <div className="flex flex-1 overflow-x-clip -mx-4 sm:-mx-6 lg:-mx-8 bg-slate-50 min-h-screen">
                 {/* Desktop Sidebar */}
-                <aside className={`hidden md:flex flex-col flex-shrink-0 transition-all duration-300 ${isCollapsed ? 'w-16' : 'w-56'}`}>
+                <aside className={`hidden md:flex flex-col flex-shrink-0 md:sticky md:top-[92px] md:h-[calc(100vh-92px)] overflow-y-auto transition-all duration-300 ${isCollapsed ? 'w-16' : 'w-56'}`}>
                     {sidebarContent}
                 </aside>
 
                 {/* Mobile Sidebar */}
-                <div className={`fixed inset-0 z-30 flex transition-transform duration-300 ease-in-out md:hidden ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+                <div className={`fixed inset-0 z-[120] flex transition-transform duration-300 ease-in-out md:hidden ${isSidebarOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-full pointer-events-none'}`}>
                     <div className="w-64 flex flex-col flex-shrink-0">
                         <div className="flex justify-end p-2 bg-[#0f172a]">
                             <button onClick={() => setIsSidebarOpen(false)} className="text-2xl text-slate-400">
@@ -84,8 +88,8 @@ const DashboardLayout = ({ children }) => {
                 </div>
 
                 {/* Main Content Area */}
-                <main className="flex-1 overflow-y-auto w-full relative">
-                    <div className="md:hidden flex items-center justify-between p-4 bg-white border-b border-slate-200 shadow-sm sticky top-0 z-20">
+                <div className="flex-1 min-w-0 w-full relative">
+                    <div className="md:hidden flex items-center justify-between p-4 bg-white border-b border-slate-200 shadow-sm sticky top-14 z-20">
                         <h2 className="text-sm font-bold text-slate-800 uppercase tracking-wide">Dashboard Menu</h2>
                         <button onClick={() => setIsSidebarOpen(true)} className="text-xl text-slate-600">
                             <FaBars />
@@ -94,7 +98,7 @@ const DashboardLayout = ({ children }) => {
                     <div className="min-h-screen">
                         {children}
                     </div>
-                </main>
+                </div>
             </div>
         </PrivateRoute>
     );

@@ -7,6 +7,8 @@
  * - EDITED: Removed 'Admin Login' from public-facing navbar dropdowns and mobile menus.
  * - EDITED: Wired universal 'Sign In' buttons to directly route to the new `/login` portal.
  * - EDITED (Phase 9): Replaced all internal '/home' routes with canonical apex '/' to eliminate Next.js RSC 301 redirects and shield search crawlers.
+ * - EDITED (Batch 3 - Mobile Navbar Flow Spacer):
+ * • Added in-flow `md:hidden h-14 w-full flex-shrink-0` spacer immediately after the fixed mobile header (`z-[100]`) so top content on mobile `/dashboard/*` and public pages is never covered; desktop (`>= 768px`) layout untouched.
  */
 
 import React, { useState, useEffect, useRef } from 'react';
@@ -165,6 +167,7 @@ const Navbar = () => {
                     </div>
                 )}
             </header>
+            <div className="md:hidden h-14 w-full flex-shrink-0" aria-hidden="true" />
 
             {/* DESKTOP HEADER */}
             <div className="h-9 hidden md:block w-full"></div>

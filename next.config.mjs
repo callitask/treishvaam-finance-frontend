@@ -27,6 +27,7 @@
  * - EDITED (Batch 2C - P2.8, VULN-27):
  * • Removed `{ key: 'Cross-Origin-Resource-Policy', value: 'same-site' }` from `headers()` (aligns static assets with `middleware.ts` & `worker.js`, which both delete/omit CORP).
  * • Behavior preserved: `pageExtensions`, `images.remotePatterns`, `@serwist/next` wiring, `output` export, `typescript.ignoreBuildErrors` all untouched.
+ * - EDITED (Batch 3 - Service Worker Revalidation Header): Added dedicated `/sw.js` header rule (`Cache-Control: no-cache, no-store, must-revalidate`) inside `headers()` so normal browsers always fetch updated Service Worker scripts immediately.
  */
 import withSerwistInit from '@serwist/next';
 
@@ -51,6 +52,12 @@ const nextConfig = {
     },
     async headers() {
         return [
+            {
+                source: '/sw.js',
+                headers: [
+                    { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },
+                ],
+            },
             {
                 source: '/(.*)',
                 headers: [

@@ -39,6 +39,7 @@
  * • Applied maximum-density Cloudflare Radar UI aesthetic (py-1.5, 11px typography, condensed device strings).
  * - EDITED (Phase 12.2 - Auth Gating & Safe Array Unwrap):
  * • Gated fetchDataAndOptions on !authLoading && isAuthenticated and unwrapped audience response with extractArray.
+ * - EDITED (Batch 3 - Responsive Header & Table Wrapping): Added `w-full min-w-0` on outer wrapper, `gap-3` + `flex-wrap items-center gap-3 md:gap-6 min-w-0` on header/date-picker row, and `overflow-x-auto min-w-0` on table card wrapper.
  */
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
@@ -375,11 +376,11 @@ const AudiencePage = () => {
     }, [data]);
 
     return (
-        <div className="p-4 md:p-6 max-w-[1600px] mx-auto min-h-screen bg-white font-sans text-slate-900">
+        <div className="p-4 md:p-6 max-w-[1600px] mx-auto w-full min-w-0 min-h-screen bg-white font-sans text-slate-900">
 
             {/* Header Area */}
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 border-b border-slate-200 pb-3">
-                <div className="flex items-center space-x-6">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 mb-6 border-b border-slate-200 pb-3">
+                <div className="flex flex-wrap items-center gap-3 md:gap-6 min-w-0">
                     <div>
                         <h1 className="text-xl font-bold tracking-tight text-slate-900">Audience Intelligence</h1>
                         <p className="text-[11px] text-slate-500 mt-0.5">Zero-Trust grouped telemetry & heuristics.</p>
@@ -584,7 +585,7 @@ const AudiencePage = () => {
                         <p className="font-medium text-[11px] text-slate-500 tracking-wide uppercase">Compiling Telemetry Matrix...</p>
                     </div>
                 ) : (
-                    <div className="border border-slate-200 rounded overflow-hidden bg-white">
+                    <div className="border border-slate-200 rounded overflow-x-auto bg-white min-w-0">
                         {/* Table Actions Header */}
                         <div className="bg-slate-50 border-b border-slate-200 px-4 py-2 flex justify-end">
                             <div className="flex space-x-3 text-[10px] font-semibold uppercase tracking-wider">

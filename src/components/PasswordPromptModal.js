@@ -1,3 +1,9 @@
+/**
+ * AI-CONTEXT:
+ * Purpose: Admin password confirmation modal for destructive dashboard actions.
+ * IMMUTABLE CHANGE HISTORY:
+ * - EDITED (Batch 3 - Modal Layering): Raised backdrop z-index from `z-40` to `z-[130] p-4` so modal renders cleanly above fixed mobile/desktop Navbar (`z-[100]`/`z-[50]`).
+ */
 import React, { useState } from 'react';
 
 const PasswordPromptModal = ({ isOpen, onClose, onConfirm, title, isLoading }) => {
@@ -16,7 +22,7 @@ const PasswordPromptModal = ({ isOpen, onClose, onConfirm, title, isLoading }) =
     };
 
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-50 z-40 flex justify-center items-center">
+        <div className="fixed inset-0 bg-black bg-opacity-50 z-[130] p-4 flex justify-center items-center">
             <div className="bg-white rounded-lg shadow-xl p-6 w-full max-w-md">
                 <h3 className="text-lg font-bold text-gray-800 mb-4">{title}</h3>
                 <p className="text-sm text-gray-600 mb-4">

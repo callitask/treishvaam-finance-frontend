@@ -1,3 +1,9 @@
+/**
+ * AI-CONTEXT:
+ * Purpose: Image cropping modal for BlogEditor cover, thumbnail, and inline editor images.
+ * IMMUTABLE CHANGE HISTORY:
+ * - EDITED (Batch 3 - Modal Layering): Raised backdrop z-index from `z-50` to `z-[130] p-4` so modal renders cleanly above fixed mobile/desktop Navbar (`z-[100]`/`z-[50]`).
+ */
 import React, { useState, useRef, useEffect } from 'react';
 import ReactCrop from 'react-image-crop';
 import 'react-image-crop/dist/ReactCrop.css';
@@ -33,7 +39,7 @@ const CropModal = ({ src, type, onClose, onSave, aspect }) => {
         onSave(canvasRef.current, completedCrop);
     };
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50">
+        <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-[130] p-4">
             <div className="bg-white p-6 rounded-lg shadow-xl max-w-2xl w-full">
                 <h3 className="text-xl font-bold mb-4">Crop Image</h3>
                 <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>

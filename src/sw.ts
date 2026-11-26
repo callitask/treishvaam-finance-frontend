@@ -48,12 +48,30 @@
  *
  * - DO-NOT-DELETE RULE (ABSOLUTE): * This IMMUTABLE CHANGE HISTORY section acts as the institutional memory for future AI sessions. 
  * It must never be deleted, truncated, rewritten, or regenerated. Future AI must append only.
+ * - EDITED (Batch 3 - Service Worker `no-response` Closure):
+ * • Added reusable `networkOnlyErrorPlugin` (`handlerDidError`) returning structured `503` HTML for failed navigations and `504` JSON (`Cache-Control: no-store`) for failed API calls.
+ * • Configured `new NetworkOnly({ networkTimeoutSeconds: 45, plugins: [networkOnlyErrorPlugin] })` on the Auth/Login/Dashboard/Admin route to eliminate `Uncaught (in promise) no-response` without caching private responses.
  */
 import { defaultCache } from '@serwist/next/worker';
 import { Serwist, NetworkFirst, CacheFirst, NetworkOnly, ExpirationPlugin } from 'serwist';
 
 declare const self: ServiceWorkerGlobalScope & {
     __SW_MANIFEST: any;
+};
+
+const networkOnlyErrorPlugin = {
+    handlerDidError: async ({ request }: { request: Request }) => {
+        if (request.mode === 'navigate') {
+            return new Response(
+                '<!doctype html><html><head><meta charset="utf-8"><title>Reconnecting — Treishvaam</title></head><body style="font-family:sans-serif;padding:2rem;text-align:center"><h2>Temporary Connection Issue</h2><p>Unable to reach the server. Please reload.</p><button onclick="location.reload()">Retry</button></body></html>',
+                { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
+            );
+        }
+        return new Response(
+            JSON.stringify({ error: 'Network error or upstream timeout' }),
+            { status: 504, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }
+        );
+    },
 };
 
 const serwist = new Serwist({
@@ -96,7 +114,7 @@ const serwist = new Serwist({
                     pathname.startsWith('/api/v1/files')
                 );
             },
-            handler: new NetworkOnly(),
+            handler: new NetworkOnly({ networkTimeoutSeconds: 45, plugins: [networkOnlyErrorPlugin] }),
         },
         // Public blog posts — NetworkFirst with 24h cache fallback (same-origin only).
         // Admin/draft routes explicitly excluded from caching (VULN-23).
