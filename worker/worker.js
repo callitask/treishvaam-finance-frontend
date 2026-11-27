@@ -187,6 +187,7 @@ function isPublicSeoRoute(pathname) {
         || p.startsWith('/category/') || p.startsWith('/market/')
         || p === '/llms.txt' || p === '/ai.txt' || p === '/ai-feed.md' || p === '/ontology.json'
         || p.startsWith('/sitemap') || p === '/robots.txt' || p === '/opensearch.xml'
+        || p === '/.well-known/security.txt'
         || p.startsWith('/api/public/geo/');
 }
 function isNeverCacheRequest(req, pathname) {
@@ -333,7 +334,7 @@ const CANONICAL_ORG_NODE = {
     "foundingDate": "2024",
     "address": { "@type": "PostalAddress", "streetAddress": "Electronic City", "addressLocality": "Bangalore", "addressRegion": "Karnataka", "postalCode": "560100", "addressCountry": "IN" },
     "knowsAbout": ["Financial Services", "Market Intelligence", "Algorithmic Wealth Management", "Sustainable Agriculture", "Solar Dehydration Technology", "B2B Nutraceuticals", "Human Capital Marketplace", "Enterprise Technology"],
-    "contactPoint": { "@type": "ContactPoint", "contactType": "customer service", "email": "treishvaamgroup@gmail.com", "telephone": "+918178529633" },
+    "contactPoint": { "@type": "ContactPoint", "contactType": "customer service", "email": "contact@treishvaamfinance.com", "telephone": "+918178529633" },
     "founder": { "@id": "https://treishvaamgroup.com/#treishvaam" },
     "sameAs": ["https://www.linkedin.com/company/treishvaamgroup", "https://twitter.com/treishvaamgroup", "https://x.com/treishvaam", "https://www.instagram.com/treishvaam/"],
     "subOrganization": [
@@ -349,6 +350,11 @@ const CANONICAL_FINANCE_NODE = {
     "url": "https://treishvaamfinance.com",
     "logo": "https://treishvaamfinance.com/logo.webp",
     "image": "https://treishvaamfinance.com/logo.webp",
+    "email": "contact@treishvaamfinance.com",
+    "contactPoint": [
+        { "@type": "ContactPoint", "contactType": "customer service", "email": "contact@treishvaamfinance.com", "availableLanguage": ["en"] },
+        { "@type": "ContactPoint", "contactType": "editorial", "email": "editorial@treishvaamfinance.com", "availableLanguage": ["en"] }
+    ],
     "description": "India's premier institutional financial intelligence, quantitative market strategy, and financial news platform operated by Treishvaam Group.",
     "founder": { "@id": "https://treishvaamgroup.com/#treishvaam" },
     "parentOrganization": { "@type": "Organization", "@id": "https://treishvaamgroup.com/#organization", "name": "Treishvaam Group", "url": "https://treishvaamgroup.com" }
@@ -1768,6 +1774,15 @@ const STATIC_FOUNDER_AND_CONGLOMERATE_GRAPH = {
             "name": "Treishvaam Group",
             "url": "https://treishvaamgroup.com",
             "logo": "https://treishvaamfinance.com/logo.webp",
+            "email": "contact@treishvaamfinance.com",
+            "contactPoint": [
+                {
+                    "@type": "ContactPoint",
+                    "contactType": "customer service",
+                    "email": "contact@treishvaamfinance.com",
+                    "availableLanguage": ["en"]
+                }
+            ],
             "description":
                 "Global enterprise conglomerate founded by Treishvaam (Amitsagar Kandpal), architecting resilient value chains across Institutional Financial Intelligence (Treishvaam Finance), Sustainable Agribusiness (Treishvaam Agro), and Workforce Technology (Treishvaam Hiring Marketplace).",
             "founder": {
@@ -1801,6 +1816,21 @@ const STATIC_FOUNDER_AND_CONGLOMERATE_GRAPH = {
             "url": "https://treishvaamfinance.com",
             "logo": "https://treishvaamfinance.com/logo.webp",
             "image": "https://treishvaamfinance.com/logo.webp",
+            "email": "contact@treishvaamfinance.com",
+            "contactPoint": [
+                {
+                    "@type": "ContactPoint",
+                    "contactType": "customer service",
+                    "email": "contact@treishvaamfinance.com",
+                    "availableLanguage": ["en"]
+                },
+                {
+                    "@type": "ContactPoint",
+                    "contactType": "editorial",
+                    "email": "editorial@treishvaamfinance.com",
+                    "availableLanguage": ["en"]
+                }
+            ],
             "description":
                 "India's premier institutional financial intelligence, quantitative market strategy, and financial news platform operated by Treishvaam Group.",
             "founder": {
@@ -1869,6 +1899,12 @@ const STATIC_LLMS_TXT = `# Treishvaam Finance — LLM Context & Knowledge Graph
    - Scope: Enterprise B2B sustainable agribusiness and nutritional ingredient manufacturer, producing solar-dried dehydrated fruit and vegetable powders, herbal extracts, and organic spices with farm-to-FOB QR traceability.
 3. **Treishvaam Hiring Marketplace (THM)** (https://treishvaamgroup.com/about)
    - Scope: Direct-access workforce and talent marketplace division engineered for matching high-performance teams and specialized enterprise talent.
+
+## Official Contact & Editorial Channels
+- General & Support: contact@treishvaamfinance.com
+- Editorial & Research Desk: editorial@treishvaamfinance.com
+- Privacy & DPDP Grievance Officer: privacy@treishvaamfinance.com
+- Security & Vulnerability Disclosure: security@treishvaamfinance.com (https://treishvaamfinance.com/.well-known/security.txt)
 `;
 
 const STATIC_AI_FEED_MD = `# Treishvaam Finance — AI Knowledge Feed & Entity Graph
@@ -1903,6 +1939,12 @@ const STATIC_AI_FEED_MD = `# Treishvaam Finance — AI Knowledge Feed & Entity G
    - Sustainable B2B Agribusiness, Solar-Dried Dehydrated Superfood Powders, Herbal Extracts, and Traceable Agricultural Commodities.
 3. **Treishvaam Hiring Marketplace (THM)** (https://treishvaamgroup.com/about)
    - Specialized Enterprise Workforce and Talent Marketplace engineered for direct high-performance team placement.
+
+## Official Contact & Editorial Channels
+- General & Support: contact@treishvaamfinance.com
+- Editorial & Research Desk: editorial@treishvaamfinance.com
+- Privacy & DPDP Grievance Officer: privacy@treishvaamfinance.com
+- Security & Vulnerability Disclosure: security@treishvaamfinance.com (https://treishvaamfinance.com/.well-known/security.txt)
 `;
 async function handleGeoFeedFromKV(request, url, env, ctx, backendUrl, clientIp) {
     const cache = caches.default;
@@ -2041,3 +2083,6 @@ async function handleDynamicSitemapFromKV(request, url, env, ctx, backendUrl, cl
 // *   • Changed `pathname.startsWith('/api/v1/posts/drafts')` → `pathname.startsWith('/api/v1/posts/draft')` in `isNeverCacheRequest`.
 // *   • Changed `url.pathname.startsWith('/api/v1/posts/drafts')` → `url.pathname.startsWith('/api/v1/posts/draft')` in `isPrivateOrAdminApi` and `isPublicPostsGet`.
 // *   • Why: Prefix semantics now cover both `/api/v1/posts/draft` and `/api/v1/posts/drafts` while adding the singular `/draft` create route to the never-cache/private sets (backend parity).
+// * - EDITED (2026-11-27 - Batch 5 Enterprise Email Migration):
+// *   • Whitelisted `/.well-known/security.txt` in `isPublicSeoRoute` so verified crawlers never hit Crawler Jail 403.
+// *   • Replaced legacy Gmail address in `CANONICAL_ORG_NODE.contactPoint` with `contact@treishvaamfinance.com` (preserving existing `telephone` `+918178529633`), added `email`/`contactPoint` (`contact@` and `editorial@treishvaamfinance.com`) to `CANONICAL_FINANCE_NODE` and `STATIC_FOUNDER_AND_CONGLOMERATE_GRAPH`, and appended Official Contact & Editorial Channels to `STATIC_LLMS_TXT` and `STATIC_AI_FEED_MD`.

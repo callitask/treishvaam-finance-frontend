@@ -26,6 +26,9 @@ import { buildAegisSsrHeaders } from '../../src/lib/aegis-edge-signer';
  *   header with the unified `buildAegisSsrHeaders(targetPath, 'text/markdown')` helper (VULN-14 fix).
  * • Behavior preserved: 200 static fallback path, `Content-Type: text/markdown; charset=utf-8`,
  *   Phase 13.7 entity-merge logic and `Cache-Control` headers unchanged.
+ *
+ * - EDITED (2026-11-27 - Batch 5 Enterprise Email Migration):
+ * • Added Official Contact & Editorial Channels (`contact@`, `editorial@`, `privacy@`, `security@treishvaamfinance.com`) to `STATIC_AI_FEED_MD`.
  */
 
 export const runtime = 'edge';
@@ -59,6 +62,12 @@ const STATIC_AI_FEED_MD = `# Treishvaam Finance — AI Knowledge Feed & Entity G
    - Sustainable B2B Agribusiness, Solar-Dried Dehydrated Superfood Powders, Herbal Extracts, and Traceable Agricultural Commodities.
 3. **Treishvaam Hiring Marketplace (THM)** (https://treishvaamgroup.com/about)
    - Specialized Enterprise Workforce and Talent Marketplace engineered for direct high-performance team placement.
+
+## Official Contact & Editorial Channels
+- General & Support: contact@treishvaamfinance.com
+- Editorial & Research Desk: editorial@treishvaamfinance.com
+- Privacy & DPDP Grievance Officer: privacy@treishvaamfinance.com
+- Security & Vulnerability Disclosure: security@treishvaamfinance.com (https://treishvaamfinance.com/.well-known/security.txt)
 `;
 export async function GET() {
     const backendUrl = process.env.NEXT_PUBLIC_API_URL || "https://backend.treishvaamgroup.com";

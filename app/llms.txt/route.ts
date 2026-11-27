@@ -29,6 +29,9 @@ import { buildAegisSsrHeaders } from '../../src/lib/aegis-edge-signer';
  *   `X-Aegis-Client-IP`, `X-Tenant-ID: finance`).
  * • Behavior preserved: 200 static fallback path, `Content-Type: text/plain; charset=utf-8`,
  *   Phase 13.7 entity-merge logic and `Cache-Control` headers unchanged.
+ *
+ * - EDITED (2026-11-27 - Batch 5 Enterprise Email Migration):
+ * • Added Official Contact & Editorial Channels (`contact@`, `editorial@`, `privacy@`, `security@treishvaamfinance.com`) to `STATIC_LLMS_TXT`.
  */
 
 export const runtime = 'edge';
@@ -60,6 +63,12 @@ const STATIC_LLMS_TXT = `# Treishvaam Finance — LLM Context & Knowledge Graph
    - Scope: Enterprise B2B sustainable agribusiness and nutritional ingredient manufacturer, producing solar-dried dehydrated fruit and vegetable powders, herbal extracts, and organic spices with farm-to-FOB QR traceability.
 3. **Treishvaam Hiring Marketplace (THM)** (https://treishvaamgroup.com/about)
    - Scope: Direct-access workforce and talent marketplace division engineered for matching high-performance teams and specialized enterprise talent.
+
+## Official Contact & Editorial Channels
+- General & Support: contact@treishvaamfinance.com
+- Editorial & Research Desk: editorial@treishvaamfinance.com
+- Privacy & DPDP Grievance Officer: privacy@treishvaamfinance.com
+- Security & Vulnerability Disclosure: security@treishvaamfinance.com (https://treishvaamfinance.com/.well-known/security.txt)
 `;
 export async function GET() {
     const backendUrl = process.env.NEXT_PUBLIC_API_URL || "https://backend.treishvaamgroup.com";

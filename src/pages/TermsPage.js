@@ -37,10 +37,14 @@
  * This IMMUTABLE CHANGE HISTORY section must never be deleted,
  * truncated, rewritten, or regenerated.
  * Future AI must append only.
+ *
+ * - EDITED (2026-11-27 - Batch 5 Enterprise Email Migration):
+ * • Replaced legacy obfuscated Gmail addresses in Section 12 (Dispute Resolution) and Section 13 (Contact Information) with env-driven `NEXT_PUBLIC_CONTACT_EMAIL` defaulting to `contact@treishvaamfinance.com` (`mailto:` links).
  */
 import React from 'react';
 
 const TermsPage = () => {
+    const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL || 'contact@treishvaamfinance.com';
     return (
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
             <div className="bg-white rounded-lg shadow-sm p-8 md:p-12">
@@ -214,7 +218,7 @@ const TermsPage = () => {
                         </p>
                         <p className="mt-2">
                             Before initiating legal proceedings, you agree to attempt to resolve disputes informally by
-                            contacting us at treishvaam [at] gmail.com. We will attempt to resolve the dispute within 30 days.
+                            contacting us at <a href={`mailto:${contactEmail}`} className="text-sky-700 hover:underline font-medium">{contactEmail}</a>. We will attempt to resolve the dispute within 30 days.
                         </p>
                     </section>
 
@@ -223,7 +227,7 @@ const TermsPage = () => {
                         <h2 className="text-xl font-bold text-gray-800 mb-3">13. Contact Information</h2>
                         <div className="p-4 bg-gray-50 rounded-lg border border-gray-200">
                             <p><strong>Treishvaam Group</strong></p>
-                            <p>Email: treishvaam [at] gmail.com</p>
+                            <p>Email: <a href={`mailto:${contactEmail}`} className="text-sky-700 hover:underline font-medium">{contactEmail}</a></p>
                             <p>Address: Bangalore, Karnataka, India</p>
                             <p className="mt-2 text-sm text-gray-500">
                                 For legal notices, please use the email above with subject line &quot;Legal Notice — Treishvaam Finance&quot;.

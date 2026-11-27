@@ -38,10 +38,14 @@
  * This IMMUTABLE CHANGE HISTORY section must never be deleted,
  * truncated, rewritten, or regenerated.
  * Future AI must append only.
+ *
+ * - EDITED (2026-11-27 - Batch 5 Enterprise Email Migration):
+ * • Replaced legacy obfuscated Gmail address in Section 12 (DPDP Act 2023 Grievance Officer & Contact) with env-driven `NEXT_PUBLIC_PRIVACY_EMAIL` defaulting to `privacy@treishvaamfinance.com` (`mailto:` link).
  */
 import React from 'react';
 
 const PrivacyPage = () => {
+    const privacyEmail = process.env.NEXT_PUBLIC_PRIVACY_EMAIL || 'privacy@treishvaamfinance.com';
     return (
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
             <div className="bg-white rounded-lg shadow-sm p-8 md:p-12">
@@ -261,7 +265,7 @@ const PrivacyPage = () => {
                         <div className="mt-3 p-4 bg-gray-50 rounded-lg border border-gray-200">
                             <p><strong>Grievance Officer:</strong> Amitsagar Kandpal</p>
                             <p><strong>Organization:</strong> Treishvaam Group</p>
-                            <p><strong>Email:</strong> treishvaam [at] gmail.com</p>
+                            <p><strong>Email:</strong> <a href={`mailto:${privacyEmail}`} className="text-sky-700 hover:underline font-medium">{privacyEmail}</a></p>
                             <p><strong>Address:</strong> Bangalore, Karnataka, India</p>
                             <p className="mt-2 text-sm text-gray-500">
                                 We will acknowledge your grievance within 24 hours and resolve it within 30 days of receipt.

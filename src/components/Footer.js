@@ -12,6 +12,8 @@
  * • Added 'Publisher Access' strictly to the footer to obscure admin/development login paths from general retail users as part of the Zero-Trust initiative.
  * - EDITED:
  * • Added "use client" directive and wired "Publisher Access" directly to Keycloak `login()` via AuthContext, completely bypassing the user-facing `/login` view.
+ * - EDITED (2026-11-27 - Batch 5 Enterprise Email Migration):
+ * • Replaced legacy personal Gmail link and SSR fallback string with env-driven `NEXT_PUBLIC_CONTACT_EMAIL` defaulting to `contact@treishvaamfinance.com`.
  */
 
 import React, { useState, useEffect } from 'react';
@@ -36,6 +38,7 @@ const Footer = ({ className }) => {
   const currentYear = new Date().getFullYear();
   const { login } = useAuth() || {};
   const [mounted, setMounted] = useState(false);
+  const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL || 'contact@treishvaamfinance.com';
   useEffect(() => setMounted(true), []);
 
   // Modern Instagram SVG
@@ -101,9 +104,9 @@ const Footer = ({ className }) => {
               <li className="pt-2" suppressHydrationWarning>
                 Email:{' '}
                 {mounted ? (
-                  <a href="mailto:treishvaam@gmail.com" className="hover:text-sky-400 transition duration-300 font-medium">treishvaam@gmail.com</a>
+                  <a href={`mailto:${contactEmail}`} className="hover:text-sky-400 transition duration-300 font-medium">{contactEmail}</a>
                 ) : (
-                  <span>treishvaam [at] gmail.com</span>
+                  <span>{contactEmail}</span>
                 )}
               </li>
             </ul>

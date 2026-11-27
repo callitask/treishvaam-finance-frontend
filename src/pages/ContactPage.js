@@ -39,10 +39,18 @@
  * This IMMUTABLE CHANGE HISTORY section must never be deleted,
  * truncated, rewritten, or regenerated.
  * Future AI must append only.
+ *
+ * - EDITED (2026-11-27 - Batch 5 Enterprise Email Migration):
+ * • Added env-driven Direct Communication Channels directory (`contact@`, `editorial@`, `privacy@`, `security@treishvaamfinance.com`) alongside the existing contact form while preserving the form, honeypot, and `you@example.com` placeholder unchanged.
  */
 import React, { useState } from 'react';
 import axios from 'axios';
 import { API_URL } from '../apiConfig';
+
+const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL || 'contact@treishvaamfinance.com';
+const EDITORIAL_EMAIL = process.env.NEXT_PUBLIC_EDITORIAL_EMAIL || 'editorial@treishvaamfinance.com';
+const PRIVACY_EMAIL = process.env.NEXT_PUBLIC_PRIVACY_EMAIL || 'privacy@treishvaamfinance.com';
+const SECURITY_EMAIL = process.env.NEXT_PUBLIC_SECURITY_EMAIL || 'security@treishvaamfinance.com';
 
 const ContactPage = () => {
     const [formData, setFormData] = useState({ name: '', email: '', message: '', honeypot: '' });
@@ -149,6 +157,49 @@ const ContactPage = () => {
                         </button>
                     </div>
                 </form>
+
+                <div className="mt-12 pt-8 border-t border-slate-200 dark:border-slate-700">
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-2 text-center">
+                        Direct Communication Channels
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-slate-300 text-center mb-6">
+                        Reach the appropriate Treishvaam Finance desk directly by email.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40">
+                            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                General Inquiries
+                            </p>
+                            <a href={`mailto:${CONTACT_EMAIL}`} className="mt-1 inline-block text-sm font-medium text-sky-600 dark:text-sky-400 hover:underline break-all">
+                                {CONTACT_EMAIL}
+                            </a>
+                        </div>
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40">
+                            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                Editorial &amp; Research Desk
+                            </p>
+                            <a href={`mailto:${EDITORIAL_EMAIL}`} className="mt-1 inline-block text-sm font-medium text-sky-600 dark:text-sky-400 hover:underline break-all">
+                                {EDITORIAL_EMAIL}
+                            </a>
+                        </div>
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40">
+                            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                Privacy &amp; DPDP Requests
+                            </p>
+                            <a href={`mailto:${PRIVACY_EMAIL}`} className="mt-1 inline-block text-sm font-medium text-sky-600 dark:text-sky-400 hover:underline break-all">
+                                {PRIVACY_EMAIL}
+                            </a>
+                        </div>
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40">
+                            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                Security Disclosure
+                            </p>
+                            <a href={`mailto:${SECURITY_EMAIL}`} className="mt-1 inline-block text-sm font-medium text-sky-600 dark:text-sky-400 hover:underline break-all">
+                                {SECURITY_EMAIL}
+                            </a>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
     );

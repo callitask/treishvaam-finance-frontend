@@ -154,7 +154,9 @@ Breaker states clear on successful authentication or explicit user reset (`sessi
 ## 11. Compliance Notes
 
 - GA4 defaults to **full IP retention** (Indian jurisdiction, DPDP Act 2023 posture) — never hardcode `anonymize_ip: true`. The `NEXT_PUBLIC_ENFORCE_STRICT_PRIVACY=true` env var activates anonymization without rebuild.
-- `.well-known/security.txt` discloses the security contact channel.
+- **Cloudflare Email Routing & Domain Authentication:** Role-based `@treishvaamfinance.com` aliases (`contact@`, `editorial@`, `privacy@`, `security@treishvaamfinance.com`, plus `_dmarc` `rua=mailto:dmarc@treishvaamfinance.com`, catch-all Drop) operate with SPF/DKIM/DMARC (`p=quarantine`) authentication.
+- **RFC 9116 `.well-known/security.txt` & Edge Access:** `public/.well-known/security.txt` discloses `Contact: mailto:security@treishvaamfinance.com` (dead `/security-acknowledgments` link removed), and `worker/worker.js` `isPublicSeoRoute()` whitelists `/.well-known/security.txt` so security crawlers receive HTTP `200` instead of Crawler Jail `403`.
+- **Env-Driven Frontend Contact Config:** Public contact surfaces (`Footer.js`, `PrivacyPage.js`, `TermsPage.js`, `ContactPage.js`) consume `NEXT_PUBLIC_CONTACT_EMAIL`, `NEXT_PUBLIC_PRIVACY_EMAIL`, `NEXT_PUBLIC_EDITORIAL_EMAIL`, and `NEXT_PUBLIC_SECURITY_EMAIL` with `@treishvaamfinance.com` defaults.
 
 ## 12. Open Items — Requires Clarification
 

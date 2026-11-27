@@ -38,6 +38,8 @@
  * - EDITED (Phase 9 Zero-Warning Schema & Portrait Fix):
  * • Updated founder portrait to canonical image URL, removed invalid legalName on Person, added streetAddress, and refined Organization types.
  * • Why: Eliminates all Schema.org Validator and Google Rich Results warnings (0 Errors, 0 Warnings).
+ * - EDITED (2026-11-27 - Batch 5 Enterprise Email Migration):
+ * • Added Schema.org `email` and `contactPoint` entries (`contact@treishvaamfinance.com` and `editorial@treishvaamfinance.com`) to Treishvaam Group (`#organization`) and Treishvaam Finance (`https://treishvaamfinance.com/#organization`) inside `getStaticFounderAndConglomerateGraph()`.
  */
 
 export const generatePostSchema = (post, authorName, pageUrl, imageUrl) => {
@@ -285,6 +287,15 @@ export const getStaticFounderAndConglomerateGraph = () => {
                 name: 'Treishvaam Group',
                 url: 'https://treishvaamgroup.com',
                 logo: 'https://treishvaamfinance.com/logo.webp',
+                email: 'contact@treishvaamfinance.com',
+                contactPoint: [
+                    {
+                        '@type': 'ContactPoint',
+                        contactType: 'customer service',
+                        email: 'contact@treishvaamfinance.com',
+                        availableLanguage: ['en']
+                    }
+                ],
                 description:
                     'Global enterprise conglomerate founded by Treishvaam (Amitsagar Kandpal), architecting resilient value chains across Institutional Financial Intelligence (Treishvaam Finance), Sustainable Agribusiness (Treishvaam Agro), and Workforce Technology (Treishvaam Hiring Marketplace).',
                 founder: {
@@ -318,6 +329,21 @@ export const getStaticFounderAndConglomerateGraph = () => {
                 url: 'https://treishvaamfinance.com',
                 logo: 'https://treishvaamfinance.com/logo.webp',
                 image: 'https://treishvaamfinance.com/logo.webp',
+                email: 'contact@treishvaamfinance.com',
+                contactPoint: [
+                    {
+                        '@type': 'ContactPoint',
+                        contactType: 'customer service',
+                        email: 'contact@treishvaamfinance.com',
+                        availableLanguage: ['en']
+                    },
+                    {
+                        '@type': 'ContactPoint',
+                        contactType: 'editorial',
+                        email: 'editorial@treishvaamfinance.com',
+                        availableLanguage: ['en']
+                    }
+                ],
                 description:
                     "India's premier institutional financial intelligence, quantitative market strategy, and financial news platform operated by Treishvaam Group.",
                 founder: {
